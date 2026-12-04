@@ -113,6 +113,14 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
     """Monta o router com as rotas de login e criação da planilha."""
     router = APIRouter()
 
+    async def _avisar(t_id: int, texto: str) -> None:
+        """Avisa no Telegram; falha no envio não pode derrubar a página."""
+        try:
+            await deps.notify(t_id, texto)
+        except Exception:
+            # Sem o texto da mensagem nem a URL do Telegram no log.
+            logger.warning("Falha ao avisar no Telegram")
+
     @router.get("/conectar")
     def conectar(t: Annotated[str | None, Query()] = None) -> Response:
         """Leva a pessoa ao consentimento do Google."""
@@ -133,7 +141,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
 
         if error is not None:
             if info is not None:
-                await deps.notify(info.t_id, MSG_CONEXAO_CANCELADA)
+                await _avisar(info.t_id, MSG_CONEXAO_CANCELADA)
             return _page(
                 "Conexão cancelada",
                 "<p>Você cancelou a conexão com o Google.</p>"
@@ -193,7 +201,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             token = deps.sessions.create(info.t_id)
             return _redirect(f"/planilha/nova?s={token}", 303)
 
-        await deps.notify(info.t_id, MSG_CONTA_RECONECTADA)
+        await _avisar(info.t_id, MSG_CONTA_RECONECTADA)
         return _page(
             "Conta reconectada",
             "<p>Sua conta Google foi reconectada.</p>"
@@ -242,7 +250,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             )
 
         url = sheet_url(sheet_id)
-        await deps.notify(info.t_id, MSG_PLANILHA_CRIADA.format(url=url))
+        await _avisar(info.t_id, MSG_PLANILHA_CRIADA.format(url=url))
         return _page(
             "Pronto!",
             "<p>Sua planilha foi criada no seu Google Drive.</p>"
