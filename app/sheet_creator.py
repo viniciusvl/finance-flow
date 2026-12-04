@@ -171,21 +171,36 @@ class SheetCreator:
             if sheet_id is not None:
                 return sheet_id, False
 
-            token = await self.credentials.access_token(t_id)
-            criada = await self._post_json(
-                SHEETS_API,
-                build_create_body(self.schema, self.titulo, self.timezone),
-                token,
-            )
-            spreadsheet_id, gid = self._ler_criacao(criada)
-            # Grava logo: uma falha na formatação não deve gerar planilha duplicada.
-            self.repo.set_sheet(t_id, spreadsheet_id)
-            await self._post_json(
-                f"{SHEETS_API}/{spreadsheet_id}:batchUpdate",
-                {"requests": build_format_requests(self.schema, gid)},
-                token,
-            )
-            return spreadsheet_id, True
+            return await self._criar(t_id), True
+
+    async def recreate(self, t_id: int) -> str:
+        """Descarta a referência antiga e cria uma planilha nova para o usuário.
+
+        Usado quando a planilha anterior foi excluída do Drive ou o acesso se perdeu.
+        Erros iguais aos do `ensure_sheet`: `ReconnectRequired` em 401 e `SheetsError`
+        nos demais casos.
+        """
+        async with self._lock_for(t_id):
+            self.repo.delete_sheet(t_id)
+            return await self._criar(t_id)
+
+    async def _criar(self, t_id: int) -> str:
+        """Cria e formata a planilha no Drive do usuário, devolvendo o novo `sheet_id`."""
+        token = await self.credentials.access_token(t_id)
+        criada = await self._post_json(
+            SHEETS_API,
+            build_create_body(self.schema, self.titulo, self.timezone),
+            token,
+        )
+        spreadsheet_id, gid = self._ler_criacao(criada)
+        # Grava logo: uma falha na formatação não deve gerar planilha duplicada.
+        self.repo.set_sheet(t_id, spreadsheet_id)
+        await self._post_json(
+            f"{SHEETS_API}/{spreadsheet_id}:batchUpdate",
+            {"requests": build_format_requests(self.schema, gid)},
+            token,
+        )
+        return spreadsheet_id
 
     def _lock_for(self, t_id: int) -> asyncio.Lock:
         """Lock do usuário, criado sob demanda (sem `await` entre get e set)."""
