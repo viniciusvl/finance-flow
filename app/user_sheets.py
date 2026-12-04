@@ -144,3 +144,8 @@ class UserSheets:
             lock = asyncio.Lock()
             self._locks[t_id] = lock
         return lock
+
+
+def is_sheet_missing_error(exc: BaseException) -> bool:
+    """Esqueleto: implementação na task T29."""
+    raise NotImplementedError("T29")

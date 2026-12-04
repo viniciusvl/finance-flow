@@ -56,3 +56,24 @@ MSG_CONTA_RECONECTADA = (
 MSG_CONEXAO_CANCELADA = (
     "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar para tentar de novo."
 )
+
+# --- Planilha excluída (T29) ---
+MSG_PLANILHA_EXCLUIDA = (
+    "⚠️ <b>Não encontrei a sua planilha.</b>\n\n"
+    "A planilha <b>Controle de gastos</b> não existe mais: parece que foi excluída do seu "
+    "Google Drive (ou eu perdi o acesso a ela). Sem ela, não consigo gravar nem consultar "
+    "seus gastos.\n\n"
+    "Quer que eu crie uma planilha nova?"
+)
+MSG_PLANILHA_RECRIADA = (
+    "✅ <b>Planilha nova criada!</b>\n{url}\n\n"
+    "Se você tinha um gasto esperando, toque em <b>Confirmar</b> nele de novo para gravá-lo."
+)
+MSG_PLANILHA_NAO_RECRIADA = (
+    "Tudo bem, não criei uma planilha nova. Quando você me mandar um gasto, eu pergunto de novo."
+)
+MSG_RECONECTAR = (
+    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar para entrar de novo."
+)
+MSG_CALLBACK_PLANILHA_CRIADA = "Planilha criada!"
+MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes."
