@@ -113,7 +113,7 @@
   .mdv p { margin: 8px 0; } .mdv ul, .mdv ol { margin: 6px 0; padding-left: 24px; }
   .mdv li { margin: 2px 0; } .mdv li.task { list-style: none; margin-left: -20px; }
   .mdv a { color: var(--accent); }
-  .mdv code { background: var(--panel2); padding: 1px 5px; border-radius: 4px;
+  .mdv code, ol.steps code { background: var(--panel2); padding: 1px 5px; border-radius: 4px;
     font: 12.5px ui-monospace, Consolas, monospace; }
   .mdv pre { background: #0b0e12; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
     overflow-x: auto; } .mdv pre code { background: none; padding: 0; }
@@ -233,8 +233,8 @@ function mdInline(t) {
     .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2" target="_blank" rel="noopener">🖼 $1</a>')
     .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
     .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
-    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/__([^_]+)__/g, "<b>$1</b>")
-    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/__(.+?)__/g, "<b>$1</b>")
+    .replace(/(^|[^*\w])\*(?!\s)([^*]+?)\*(?!\*)/g, "$1<i>$2</i>")
     .replace(/~~([^~]+)~~/g, "<s>$1</s>");
   return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
 }
@@ -325,7 +325,7 @@ function renderSteps(t) {
   const curIdx = t.subtarefas.findIndex(s => !s.feito);
   return `<ol class="steps">${t.subtarefas.map((s, i) => `
     <li class="${s.feito ? "done" : (i === curIdx && t.status !== "pendente" ? "cur" : "")}">
-      <span class="n">${s.feito ? "✓" : i + 1}</span><span class="txt">${esc(s.texto)}</span></li>`).join("")}
+      <span class="n">${s.feito ? "✓" : i + 1}</span><span class="txt">${mdInline(s.texto)}</span></li>`).join("")}
   </ol>` + (t.subtarefas.length ? "" : `<div class="meta">Sem subtarefas na spec.</div>`);
 }
 
@@ -379,13 +379,13 @@ function renderDetail(force) {
       <i style="width:${t.progresso}%"></i></div>
     ${t.status !== "concluida" && t.atual ? `<div class="nowbox"><small>Etapa atual</small>${esc(t.atual)}</div>` : ""}
     ${t.proximo_passo && t.status !== "concluida" ? `<div class="nowbox" style="border-color:var(--muted)">
-      <small>Como o agente vai fazer (próximo passo)</small><div class="md">${esc(t.proximo_passo)}</div></div>` : ""}
+      <small>Como o agente vai fazer (próximo passo)</small><div class="mdv">${md(t.proximo_passo)}</div></div>` : ""}
     <div class="grid2 mt">
       <div class="box"><h3>Subtarefas</h3>${renderSteps(t)}
         ${t.revisoes.length ? `<h3 class="mt">Revisões</h3><ul class="rev">${t.revisoes.map(r =>
           `<li class="${r.feito ? "ok" : "pend"}">${r.feito ? "✓" : "○"} ${esc(r.texto)}</li>`).join("")}</ul>` : ""}
         ${t.ultima_sessao ? `<h3 class="mt">${esc(t.ultima_sessao_titulo || "Última sessão")}</h3>
-          <div class="md">${esc(t.ultima_sessao)}</div>` : ""}
+          <div class="mdv">${md(t.ultima_sessao)}</div>` : ""}
       </div>
       <div class="box"><h3>Atividade do agente (ao vivo · mais recente embaixo)</h3>
         <div class="feed" id="feed" data-id="${esc(t.id)}">${renderFeed(t)}</div></div>
