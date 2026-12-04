@@ -162,6 +162,12 @@ class UserRepository:
                 (access_blob, expires_at, t_id),
             )
 
+    def delete_tokens(self, t_id: int) -> bool:
+        """Apaga só os tokens do usuário (mantém usuário e planilha); `True` se existiam."""
+        with closing(self._connect()) as conn, conn:
+            cursor = conn.execute("DELETE FROM tokens WHERE t_id = ?", (t_id,))
+        return cursor.rowcount > 0
+
     def set_sheet(self, t_id: int, sheet_id: str) -> None:
         """Cria ou troca a planilha do usuário."""
         with closing(self._connect()) as conn, conn:
