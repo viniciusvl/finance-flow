@@ -230,7 +230,7 @@ def _resultado_testes(saida: str) -> str:
 
 def _ler_sessao(path: Path) -> dict[str, Any]:
     eventos: list[dict[str, Any]] = []
-    tokens = {"entrada": 0, "saida": 0, "cache": 0}
+    tokens: dict[str, float] = {"entrada": 0, "saida": 0, "cache": 0, "custo": 0.0}
     inicio = fim = None
     for linha in _ler(path).splitlines():
         try:
@@ -274,6 +274,7 @@ def _ler_sessao(path: Path) -> dict[str, Any]:
             tokens["entrada"] += int(t.get("input") or 0)
             tokens["saida"] += int(t.get("output") or 0) + int(t.get("reasoning") or 0)
             tokens["cache"] += int((t.get("cache") or {}).get("read") or 0)
+            tokens["custo"] += float(parte.get("cost") or 0)
     return {
         "arquivo": path.name,
         "numero": int(re.search(r"session-(\d+)", path.name).group(1)),
@@ -330,7 +331,7 @@ def _status_task(
 
     sessoes_paths = _sessoes(task_id)
     ultima = _ler_sessao(sessoes_paths[-1]) if sessoes_paths else None
-    tokens_total = {"entrada": 0, "saida": 0, "cache": 0}
+    tokens_total: dict[str, float] = {"entrada": 0, "saida": 0, "cache": 0, "custo": 0.0}
     for p in sessoes_paths:
         for k, v in _ler_sessao(p)["tokens"].items():
             tokens_total[k] += v
@@ -422,6 +423,7 @@ def coletar(extras: list[Path]) -> dict[str, Any]:
         "concluidas": contagem.get("concluida", 0),
         "tasks": tasks,
         "issues": gh,
+        "custo_total": sum(t["tokens"]["custo"] for t in tasks),
     }
 
 

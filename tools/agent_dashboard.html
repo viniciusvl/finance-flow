@@ -146,6 +146,7 @@ const hhmm = ts => {
   const d = new Date(ts > 1e12 ? ts : ts * 1000);
   return d.toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
 };
+const usd = v => "US$ " + (v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4));
 const kfmt = n => n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? (n/1e3).toFixed(1)+"k" : String(n);
 const dur = (a, b) => {
   if (!a || !b) return "";
@@ -169,7 +170,8 @@ function renderHeader() {
   const pct = data.total ? Math.round(100 * data.concluidas / data.total) : 0;
   const ativos = data.contagem.executando || 0;
   document.getElementById("ovTxt").textContent =
-    `${data.concluidas}/${data.total} tasks concluídas` + (ativos ? ` · ${ativos} executando agora` : "");
+    `${data.concluidas}/${data.total} tasks concluídas` + (ativos ? ` · ${ativos} executando agora` : "")
+    + ` · custo total dos agentes ${usd(data.custo_total || 0)}`;
   document.getElementById("ovPct").textContent = pct + "%";
   document.getElementById("branch").textContent = data.branch || "—";
   document.getElementById("commit").textContent = data.ultimo_commit || "";
@@ -268,8 +270,9 @@ function renderDetail(force) {
       ${t.depende ? `<span>depende de <b>${esc(t.depende)}</b></span>` : ""}
       <span>subtarefas <b>${feitas}/${t.subtarefas.length}</b></span>
       <span>sessões <b>${t.sessoes}</b></span>
+      <span>custo <b>${usd(t.tokens.custo || 0)}</b></span>
       <span>tokens <b>${kfmt(t.tokens.entrada)}</b> in · <b>${kfmt(t.tokens.saida)}</b> out · <b>${kfmt(t.tokens.cache)}</b> cache</span>
-      ${s ? `<span>última sessão <b>#${s.numero}</b> ${hhmm(s.inicio)}–${hhmm(s.fim)} (${dur(s.inicio, s.fim)})</span>` : ""}
+      ${s ? `<span>última sessão <b>#${s.numero}</b> ${hhmm(s.inicio)}–${hhmm(s.fim)} (${dur(s.inicio, s.fim)}, ${usd(s.tokens.custo || 0)})</span>` : ""}
     </div>
     <div class="bar ${t.status === "executando" ? "run" : t.status === "correcao" ? "warn" : ""}">
       <i style="width:${t.progresso}%"></i></div>
