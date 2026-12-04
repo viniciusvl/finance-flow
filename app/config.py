@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     sheet_schema_path: str = "config/planilha.yaml"
 
     # Google Sheets (modo multiusuário)
+    # Login com Google (OAuth) — vazio = modo multiusuário desligado
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    oauth_redirect_uri: str = ""
     # Chaves Fernet separadas por vírgula (a primeira cifra, todas decifram).
     # Vazio = modo multiusuário desligado.
     token_encryption_keys: str = ""
@@ -67,6 +71,31 @@ class Settings(BaseSettings):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    def _oauth_valores(self) -> dict[str, str]:
+        """Variáveis do modo multiusuário, na ordem da spec."""
+        return {
+            "GOOGLE_OAUTH_CLIENT_ID": self.google_oauth_client_id,
+            "GOOGLE_OAUTH_CLIENT_SECRET": self.google_oauth_client_secret,
+            "OAUTH_REDIRECT_URI": self.oauth_redirect_uri,
+            "TOKEN_ENCRYPTION_KEYS": self.token_encryption_keys,
+        }
+
+    def oauth_config_faltando(self) -> list[str]:
+        """Variáveis do modo multiusuário faltando.
+
+        Se nenhuma foi preenchida, o modo está desligado e a lista é vazia. Se alguma foi,
+        devolve os nomes (em maiúsculas) das que faltam.
+        """
+        valores = self._oauth_valores()
+        if not any(valor.strip() for valor in valores.values()):
+            return []
+        return [nome for nome, valor in valores.items() if not valor.strip()]
+
+    @property
+    def multiusuario_ativo(self) -> bool:
+        """`True` só com as 4 variáveis do modo multiusuário preenchidas."""
+        return all(valor.strip() for valor in self._oauth_valores().values())
 
 
 @lru_cache
