@@ -9,9 +9,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Annotated, Protocol
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Form, Query, Response
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.google_credentials import ReconnectRequired
 from app.google_oauth import (
     OAuthError,
     OAuthTemporaryError,
@@ -19,9 +20,15 @@ from app.google_oauth import (
     TokenResult,
     code_challenge,
 )
-from app.messages import MSG_CONEXAO_CANCELADA, MSG_CONTA_RECONECTADA
+from app.messages import (
+    MSG_CONEXAO_CANCELADA,
+    MSG_CONTA_RECONECTADA,
+    MSG_PLANILHA_CRIADA,
+)
 from app.oauth_state import OAuthStateStore
 from app.setup_session import SetupSessionStore
+from app.sheet_creator import sheet_url
+from app.sheets import SheetsError
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -89,6 +96,16 @@ def _link_expirado() -> HTMLResponse:
         "<p>Este link expirou ou já foi usado.</p>"
         "<p>Envie <code>/conectar</code> no Telegram para gerar um novo.</p>",
         400,
+    )
+
+
+def _form_criar(token: str, rotulo: str) -> str:
+    """Formulário que consome a sessão `token` e cria a planilha."""
+    return (
+        '<form method="post" action="/planilha/criar">'
+        f'<input type="hidden" name="s" value="{html.escape(token)}">'
+        f'<button type="submit">{html.escape(rotulo)}</button>'
+        "</form>"
     )
 
 
@@ -181,6 +198,56 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             "Conta reconectada",
             "<p>Sua conta Google foi reconectada.</p>"
             "<p>Sua planilha continua a mesma; pode seguir mandando seus gastos.</p>",
+            200,
+        )
+
+    @router.get("/planilha/nova")
+    def planilha_nova(s: Annotated[str | None, Query()] = None) -> Response:
+        """Tela que oferece criar a planilha no Drive da pessoa."""
+        info = deps.sessions.peek(s) if s else None
+        if info is None:
+            return _link_expirado()
+        return _page(
+            "Criar sua planilha",
+            "<p>Vamos criar a planilha <b>Controle de gastos</b> no seu Google Drive.</p>"
+            + _form_criar(info.token, "Criar planilha"),
+            200,
+        )
+
+    @router.post("/planilha/criar")
+    async def planilha_criar(s: Annotated[str | None, Form()] = None) -> Response:
+        """Consome a sessão, cria a planilha e avisa a pessoa no Telegram."""
+        info = deps.sessions.consume(s) if s else None
+        if info is None:
+            return _link_expirado()
+
+        try:
+            sheet_id, _criada = await deps.creator.ensure_sheet(info.t_id)
+        except ReconnectRequired:
+            return _page(
+                "Precisa conectar de novo",
+                "<p>O Google não autorizou mais o acesso.</p>"
+                "<p>Envie <code>/conectar</code> no Telegram para conectar a conta de novo e "
+                "depois abra o link que eu enviar.</p>",
+                400,
+            )
+        except (SheetsError, OAuthTemporaryError):
+            logger.warning("Falha temporária ao criar a planilha")
+            novo = deps.sessions.create(info.t_id)
+            return _page(
+                "Tente de novo",
+                "<p>Não consegui criar a planilha agora.</p>"
+                "<p>Tente novamente em instantes:</p>" + _form_criar(novo, "Tentar de novo"),
+                503,
+            )
+
+        url = sheet_url(sheet_id)
+        await deps.notify(info.t_id, MSG_PLANILHA_CRIADA.format(url=url))
+        return _page(
+            "Pronto!",
+            "<p>Sua planilha foi criada no seu Google Drive.</p>"
+            f'<p><a href="{html.escape(url)}">{html.escape(url)}</a></p>'
+            "<p>Agora já pode mandar seus gastos aqui no Telegram.</p>",
             200,
         )
 
