@@ -179,6 +179,54 @@ def _gh_issues() -> dict[str, Any]:
     return dados
 
 
+_issue_cache: dict[int, tuple[float, dict[str, Any]]] = {}
+
+
+def _gh_issue(numero: int) -> dict[str, Any]:
+    """Issue completa (corpo em markdown + comentários), com cache de 60 s."""
+    agora = time.time()
+    if numero in _issue_cache and agora - _issue_cache[numero][0] < GH_CACHE_SEGUNDOS:
+        return _issue_cache[numero][1]
+    campos = "number,title,state,body,labels,author,createdAt,updatedAt,closedAt,url,comments"
+    try:
+        r = subprocess.run(
+            ["gh", "issue", "view", str(numero), "--json", campos],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            encoding="utf-8",
+        )
+        if r.returncode != 0:
+            return {"ok": False, "erro": (r.stderr or "gh falhou").strip()[:300]}
+        i = json.loads(r.stdout)
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        return {"ok": False, "erro": f"gh indisponível: {exc}"[:300]}
+    dados = {
+        "ok": True,
+        "numero": i["number"],
+        "titulo": i["title"],
+        "estado": i["state"].lower(),
+        "url": i["url"],
+        "corpo": i.get("body") or "",
+        "autor": (i.get("author") or {}).get("login", ""),
+        "criada": i.get("createdAt", ""),
+        "atualizada": i.get("updatedAt", ""),
+        "fechada": i.get("closedAt") or "",
+        "labels": [lb["name"] for lb in i.get("labels") or []],
+        "comentarios": [
+            {
+                "autor": (c.get("author") or {}).get("login", ""),
+                "data": c.get("createdAt", ""),
+                "corpo": c.get("body") or "",
+            }
+            for c in i.get("comments") or []
+        ],
+    }
+    _issue_cache[numero] = (agora, dados)
+    return dados
+
+
 # ---------------------------------------------------------------- eventos do opencode
 
 
@@ -435,6 +483,14 @@ def _handler(extras: list[Path]) -> type[BaseHTTPRequestHandler]:
         def do_GET(self) -> None:  # noqa: N802 (API do http.server)
             if self.path.startswith("/api/status"):
                 corpo = json.dumps(coletar(extras), ensure_ascii=False).encode("utf-8")
+                tipo = "application/json; charset=utf-8"
+            elif self.path.startswith("/api/issue"):
+                m = re.search(r"[?&]n=(\d+)", self.path)
+                if not m:
+                    self.send_error(400)
+                    return
+                dados = _gh_issue(int(m.group(1)))
+                corpo = json.dumps(dados, ensure_ascii=False).encode("utf-8")
                 tipo = "application/json; charset=utf-8"
             elif self.path in {"/", "/index.html"}:
                 corpo = HTML.read_bytes()

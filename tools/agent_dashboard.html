@@ -105,7 +105,25 @@
   .md { white-space: pre-wrap; font-size: 13px; color: #c4cbd5; }
   .rev li { margin: 4px 0; } .rev .ok { color: var(--ok); } .rev .pend { color: var(--warn); }
   .mt { margin-top: 16px; }
-  a.card { display: block; color: inherit; text-decoration: none; }
+  /* issue renderizada (markdown) */
+  .mdv { font-size: 14px; line-height: 1.6; color: var(--text); word-wrap: break-word; }
+  .mdv h1, .mdv h2, .mdv h3, .mdv h4 { margin: 18px 0 8px; line-height: 1.3; }
+  .mdv h1 { font-size: 20px; } .mdv h2 { font-size: 17px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  .mdv h3 { font-size: 15px; } .mdv h4 { font-size: 14px; color: var(--muted); }
+  .mdv p { margin: 8px 0; } .mdv ul, .mdv ol { margin: 6px 0; padding-left: 24px; }
+  .mdv li { margin: 2px 0; } .mdv li.task { list-style: none; margin-left: -20px; }
+  .mdv a { color: var(--accent); }
+  .mdv code { background: var(--panel2); padding: 1px 5px; border-radius: 4px;
+    font: 12.5px ui-monospace, Consolas, monospace; }
+  .mdv pre { background: #0b0e12; border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px;
+    overflow-x: auto; } .mdv pre code { background: none; padding: 0; }
+  .mdv blockquote { margin: 8px 0; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
+  .mdv table { border-collapse: collapse; margin: 8px 0; display: block; overflow-x: auto; }
+  .mdv th, .mdv td { border: 1px solid var(--line); padding: 4px 10px; text-align: left; vertical-align: top; }
+  .mdv th { background: var(--panel2); } .mdv hr { border: 0; border-top: 1px solid var(--line); margin: 14px 0; }
+  .cmt { border: 1px solid var(--line); border-radius: 8px; margin-top: 14px; overflow: hidden; }
+  .cmt .ch { background: var(--panel2); padding: 6px 12px; font-size: 12px; color: var(--muted); }
+  .cmt .ch b { color: var(--text); } .cmt .mdv { padding: 4px 14px; }
   .s-open { color: var(--ok); } .s-closed { color: #a371f7; }
   .lbls { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
   .lbls span { font-size: 10px; padding: 0 6px; border-radius: 8px; background: var(--panel2);
@@ -204,7 +222,89 @@ function renderList(force) {
       : `<div class="empty">Nenhuma task neste filtro.</div>`);
 }
 
-let issueFiltro = "open";
+let issueFiltro = "open", selIssue = null;
+const issueCache = {};
+
+// Markdown simples (GitHub): títulos, listas, checklists, tabelas, código, citações, links.
+function mdInline(t) {
+  const codes = [];
+  t = t.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return "\u0000" + (codes.length - 1) + "\u0000"; });
+  t = esc(t)
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2" target="_blank" rel="noopener">🖼 $1</a>')
+    .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/__([^_]+)__/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>")
+    .replace(/~~([^~]+)~~/g, "<s>$1</s>");
+  return t.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+}
+function md(src) {
+  const L = String(src || "").replace(/\r/g, "").split("\n");
+  let out = "", i = 0;
+  const lista = re => { const tag = re === "ol" ? "ol" : "ul"; let h = `<${tag}>`;
+    const rx = tag === "ol" ? /^\s*\d+[.)]\s+(.*)$/ : /^\s*[-*+]\s+(.*)$/;
+    while (i < L.length && rx.test(L[i])) {
+      let item = L[i].match(rx)[1]; i++;
+      while (i < L.length && /^\s{2,}\S/.test(L[i]) && !/^\s*([-*+]|\d+[.)])\s/.test(L[i])) item += " " + L[i++].trim();
+      const tk = item.match(/^\[( |x|X)\]\s+(.*)$/);
+      h += tk ? `<li class="task">${tk[1] === " " ? "☐" : "☑"} ${mdInline(tk[2])}</li>` : `<li>${mdInline(item)}</li>`;
+    }
+    return h + `</${tag}>`; };
+  while (i < L.length) {
+    const l = L[i];
+    if (/^```/.test(l)) { let c = []; i++; while (i < L.length && !/^```/.test(L[i])) c.push(L[i++]); i++;
+      out += `<pre><code>${esc(c.join("\n"))}</code></pre>`; continue; }
+    if (/^\s*$/.test(l)) { i++; continue; }
+    let m = l.match(/^(#{1,6})\s+(.*)$/);
+    if (m) { const n = Math.min(m[1].length, 4); out += `<h${n}>${mdInline(m[2])}</h${n}>`; i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { out += "<hr>"; i++; continue; }
+    if (/^\s*>/.test(l)) { let q = []; while (i < L.length && /^\s*>/.test(L[i])) q.push(L[i++].replace(/^\s*>\s?/, ""));
+      out += `<blockquote>${md(q.join("\n"))}</blockquote>`; continue; }
+    if (/^\s*\|/.test(l) && i + 1 < L.length && /^\s*\|?\s*:?-{2,}/.test(L[i + 1])) {
+      const cel = r => r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      let h = "<table><tr>" + cel(l).map(c => `<th>${mdInline(c)}</th>`).join("") + "</tr>"; i += 2;
+      while (i < L.length && /^\s*\|/.test(L[i])) h += "<tr>" + cel(L[i++]).map(c => `<td>${mdInline(c)}</td>`).join("") + "</tr>";
+      out += h + "</table>"; continue; }
+    if (/^\s*[-*+]\s+/.test(l)) { out += lista("ul"); continue; }
+    if (/^\s*\d+[.)]\s+/.test(l)) { out += lista("ol"); continue; }
+    let p = [l]; i++;
+    while (i < L.length && !/^\s*$/.test(L[i]) && !/^(#{1,6}\s|```|\s*>|\s*[-*+]\s|\s*\d+[.)]\s|\s*\|)/.test(L[i])) p.push(L[i++]);
+    out += `<p>${p.map(mdInline).join("<br>")}</p>`;
+  }
+  return out;
+}
+const dataBR = iso => iso ? new Date(iso).toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"}) : "";
+
+async function abrirIssue(n, force) {
+  selIssue = n;
+  renderList(true);
+  if (!issueCache[n] || force) {
+    if (!issueCache[n]) document.getElementById("det").innerHTML = `<div class="empty">Carregando issue #${n}…</div>`;
+    try { issueCache[n] = await (await fetch("/api/issue?n=" + n, {cache: "no-store"})).json(); }
+    catch (e) { issueCache[n] = {ok: false, erro: String(e)}; }
+  }
+  if (selIssue === n && filter === "issues") renderIssueDetail(force);
+}
+
+function renderIssueDetail(keepScroll) {
+  const el = document.getElementById("det");
+  const i = issueCache[selIssue];
+  if (!selIssue || !i) { el.innerHTML = `<div class="empty">Selecione uma issue à esquerda para ler aqui.</div>`; return; }
+  if (!i.ok) { el.innerHTML = `<div class="empty">Não consegui abrir a issue #${selIssue}.<br><small>${esc(i.erro)}</small></div>`; return; }
+  const sc = el.scrollTop;
+  el.innerHTML = `
+    <div class="dhead"><h2>#${i.numero} · ${esc(i.titulo)}</h2>
+      <span class="chip s-${i.estado}" style="margin-left:0">${i.estado === "open" ? "aberta" : "fechada"}</span>
+      <a href="${esc(i.url)}" target="_blank" rel="noopener">abrir no GitHub ↗</a></div>
+    <div class="facts"><span>aberta por <b>${esc(i.autor)}</b> em ${dataBR(i.criada)}</span>
+      ${i.fechada ? `<span>fechada em <b>${dataBR(i.fechada)}</b></span>` : ""}
+      <span>comentários <b>${i.comentarios.length}</b></span>
+      ${i.labels.length ? `<span class="lbls" style="margin:0">${i.labels.map(l => `<span>${esc(l)}</span>`).join("")}</span>` : ""}</div>
+    <div class="box mdv">${md(i.corpo) || `<p class="meta">Sem descrição.</p>`}</div>
+    ${i.comentarios.map(c => `<div class="cmt"><div class="ch"><b>${esc(c.autor)}</b> comentou em ${dataBR(c.data)}</div>
+      <div class="mdv">${md(c.corpo)}</div></div>`).join("")}`;
+  el.scrollTop = keepScroll ? sc : 0;
+}
 function renderIssues() {
   const gh = data.issues || {ok: false, erro: "sem dados", itens: []};
   const el = document.getElementById("list");
@@ -213,12 +313,12 @@ function renderIssues() {
   const sub = [["open", "Abertas"], ["closed", "Fechadas"], ["all", "Todas"]].map(([k, l]) =>
     `<button data-if="${k}" class="${issueFiltro === k ? "on" : ""}">${l}</button>`).join("");
   el.innerHTML = `<div class="filters ghsub">${sub}</div>` + (itens.map(i => `
-    <a class="card" href="${esc(i.url)}" target="_blank" rel="noopener">
+    <div class="card ${i.numero === selIssue ? "sel" : ""}" data-issue="${i.numero}">
       <div class="top"><span class="id">#${i.numero}</span>
         <span class="chip s-${i.estado}">${i.estado === "open" ? "aberta" : "fechada"}</span></div>
       <div class="t" title="${esc(i.titulo)}" style="margin-bottom:0">${esc(i.titulo)}</div>
       ${i.labels.length ? `<div class="lbls">${i.labels.map(l => `<span>${esc(l)}</span>`).join("")}</div>` : ""}
-    </a>`).join("") || `<div class="empty">Nenhuma issue aqui.</div>`);
+    </div>`).join("") || `<div class="empty">Nenhuma issue aqui.</div>`);
 }
 
 function renderSteps(t) {
@@ -244,6 +344,7 @@ function renderFeed(t) {
 }
 
 function renderDetail(force) {
+  if (filter === "issues") { if (force) { lastDet = ""; renderIssueDetail(); } return; }
   const t = data.tasks.find(t => t.id === selected);
   const el = document.getElementById("det");
   const key = JSON.stringify(t || null);
@@ -300,7 +401,9 @@ function renderDetail(force) {
   if (rl) rl.scrollTop = (mudouTask || rlNoFim) ? rl.scrollHeight : rlScroll;
 }
 
+let ticks = 0;
 async function tick() {
+  if (filter === "issues" && selIssue && ++ticks % 20 === 0) abrirIssue(selIssue, true);  // ~60 s
   try {
     const r = await fetch("/api/status", {cache: "no-store"});
     data = await r.json();
@@ -315,10 +418,19 @@ async function tick() {
 }
 
 document.addEventListener("click", e => {
+  const ic = e.target.closest("[data-issue]");
+  if (ic) { abrirIssue(+ic.dataset.issue); return; }
   const fi = e.target.closest("[data-if]");
   if (fi) { issueFiltro = fi.dataset.if; renderList(true); return; }
   const f = e.target.closest("[data-f]");
-  if (f) { filter = f.dataset.f; renderHeader(); renderList(true); document.querySelector("nav").scrollTop = 0; return; }
+  if (f) {
+    filter = f.dataset.f; renderHeader(); renderList(true); document.querySelector("nav").scrollTop = 0;
+    if (filter === "issues") {
+      const primeira = (data.issues?.itens || []).find(i => issueFiltro === "all" || i.estado === issueFiltro);
+      if (!selIssue && primeira) abrirIssue(primeira.numero); else renderIssueDetail();
+    } else { lastDet = ""; renderDetail(true); }
+    return;
+  }
   const c = e.target.closest("div.card");
   if (c) { selected = c.dataset.id; userPicked = true; renderList(true); renderDetail(true); }
 });
