@@ -41,3 +41,18 @@ MSG_LEITURA_NAO_SUPORTADA = (
 MSG_LEITURA_FAILED = "😕 Não consegui consultar a planilha agora. Tente novamente em instantes."
 MSG_NENHUM_GASTO = "nenhum gasto registrado"
 MSG_NENHUMA_PARCELA = "nenhuma parcela futura"
+
+
+# --- Login com Google / planilha por usuário (T23) ---
+MSG_PLANILHA_CRIADA = (
+    "✅ <b>Conta Google conectada!</b>\n\n"
+    "Criei a sua planilha <b>Controle de gastos</b> no seu Google Drive:\n{url}\n\n"
+    "Já pode me mandar seus gastos por texto ou áudio."
+)
+MSG_CONTA_RECONECTADA = (
+    "🔄 <b>Conta Google reconectada.</b> Sua planilha continua a mesma; "
+    "pode seguir mandando seus gastos."
+)
+MSG_CONEXAO_CANCELADA = (
+    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar para tentar de novo."
+)
