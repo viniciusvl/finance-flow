@@ -186,6 +186,12 @@ class UserRepository:
             ).fetchone()
         return None if row is None else row[0]
 
+    def delete_sheet(self, t_id: int) -> bool:
+        """Apaga só a planilha do usuário (mantém usuário e tokens); `True` se existia."""
+        with closing(self._connect()) as conn, conn:
+            cursor = conn.execute("DELETE FROM sheets WHERE t_id = ?", (t_id,))
+        return cursor.rowcount > 0
+
     def delete_user(self, t_id: int) -> bool:
         """Apaga o usuário e, em cascata, tokens e planilha."""
         with closing(self._connect()) as conn, conn:
