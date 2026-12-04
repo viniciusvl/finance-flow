@@ -6,12 +6,13 @@ Spec: specs/tasks/T25-planilha-por-usuario.md
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 import gspread
 from google.oauth2.credentials import Credentials
 
-from app.queries import GastosRepository
+from app.queries import GastosRepository, Registro
 from app.sheet_schema import SheetSchema
 from app.sheets import PagamentoSheetWriter
 from app.users import UserRepository
@@ -90,6 +91,43 @@ class UserSheets:
         """Descarta os objetos do usuário (usado no `/desconectar`)."""
         self._cache.pop(t_id, None)
 
+    async def append_pagamento(
+        self,
+        t_id: int,
+        pagamento: Any,
+        usuario: str,
+        registrado_em: datetime,
+        id_gasto: str,
+    ) -> bool:
+        """Grava um pagamento na planilha do usuário (idempotente por `id_gasto`).
+
+        Planilha excluída/sem acesso vira `SheetMissing` e descarta o cache.
+        """
+        return await self._run_sheet_operation(
+            t_id,
+            self.writer,
+            "append_pagamento",
+            pagamento,
+            usuario,
+            registrado_em,
+            id_gasto,
+        )
+
+    async def registros(self, t_id: int) -> list[Registro]:
+        """Registros da planilha do usuário, com o cache curto do repositório."""
+        return await self._run_sheet_operation(t_id, self.gastos, "registros")
+
+    async def _run_sheet_operation(self, t_id: int, obter: Any, metodo: str, *args: Any) -> Any:
+        """Executa `metodo` do objeto da planilha numa thread, traduzindo ausência."""
+        try:
+            alvo = await obter(t_id)
+            return await asyncio.to_thread(getattr(alvo, metodo), *args)
+        except Exception as exc:
+            if not is_sheet_missing_error(exc):
+                raise
+            self.forget(t_id)
+            raise SheetMissing("planilha do usuário não existe mais") from exc
+
     async def _entry(self, t_id: int) -> _Entry:
         """Objetos do usuário, reaproveitados enquanto token e planilha não mudarem."""
         sheet_id = self.repo.get_sheet(t_id)
@@ -147,5 +185,23 @@ class UserSheets:
 
 
 def is_sheet_missing_error(exc: BaseException) -> bool:
-    """Esqueleto: implementação na task T29."""
-    raise NotImplementedError("T29")
+    """True se `exc` (ou a cadeia) indica planilha excluída ou sem acesso.
+
+    Percorre `__cause__` e, na falta dele, `__context__`, sem repetir exceções
+    (cadeias circulares não travam).
+    """
+    vistos: set[int] = set()
+    atual: BaseException | None = exc
+    while atual is not None and id(atual) not in vistos:
+        vistos.add(id(atual))
+        if isinstance(
+            atual, (gspread.exceptions.SpreadsheetNotFound, gspread.exceptions.WorksheetNotFound)
+        ):
+            return True
+        if isinstance(atual, gspread.exceptions.APIError) and _api_error_status(atual) in (
+            403,
+            404,
+        ):
+            return True
+        atual = atual.__cause__ if atual.__cause__ is not None else atual.__context__
+    return False
