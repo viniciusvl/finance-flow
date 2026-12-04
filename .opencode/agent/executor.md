@@ -41,6 +41,10 @@ arquivo de status da task e nos commits.
 Siga rigorosamente o protocolo do arquivo `AGENTS.md` na raiz do repositório e as
 instruções do arquivo anexado à mensagem (task, sessão, feedback do runner e da revisão).
 
+Skills do projeto:
+- Ao escrever código **FastAPI** (rotas, dependências, respostas, formulários), leia e siga
+  `.opencode/skills/fastapi/SKILL.md` e as referências em `.opencode/skills/fastapi/references/`.
+
 Regras inegociáveis:
 - Faça **apenas uma subtarefa** por sessão (ou as correções pedidas na revisão).
 - **Nunca** altere `tests/acceptance/`, `specs/`, `tools/`, `.opencode/`, `.github/`,
