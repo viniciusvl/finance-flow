@@ -7,18 +7,21 @@ Spec: specs/tasks/T16-bot-flow-v2.md
 import asyncio
 import html
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from app import sheet_recovery
+from app.chat_agent import ChatError
 from app.extractor import ExtractionError
 from app.google_credentials import ReconnectRequired
+from app.memory import Context
 from app.messages import (
     MSG_CALLBACK_CANCELLED,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
+    MSG_CHAT_FALHOU,
     MSG_CONECTAR,
     MSG_DESCONECTADO,
     MSG_EXPIRED,
@@ -28,6 +31,7 @@ from app.messages import (
     MSG_NAO_CONECTADO,
     MSG_NOT_EXPENSE,
     MSG_NOT_OWNER,
+    MSG_NOVA_CONVERSA,
     MSG_OUTRO,
     MSG_PRECISA_CONECTAR,
     MSG_ROUTER_FAILED,
@@ -142,6 +146,8 @@ class BotService:
         sheets: Any = None,
         recovery: Any = None,
         connect: Any = None,
+        memory: Any = None,
+        chat_agent: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -158,12 +164,18 @@ class BotService:
         self.sheets = sheets
         self.recovery = recovery
         self.connect = connect
+        # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
+        self.memory = memory
+        self.chat_agent = chat_agent
         # Ids confirmados com sucesso e o instante da confirmação (toque duplo).
         self._confirmados: dict[str, datetime] = {}
+        # Instante da última limpeza das conversas expiradas (no máximo 1x por hora).
+        self._ultimo_purge: datetime | None = None
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         """Processa um Update do Telegram. Nunca propaga exceções."""
         try:
+            self._purgar_memoria()
             await self._dispatch(update)
         except Exception:  # noqa: BLE001 - qualquer falha vira log; o bot nunca derruba
             logger.exception("Erro ao processar update")
@@ -186,8 +198,11 @@ class BotService:
         text = await self._resolve_text(chat_id, message)
         if text is None:
             return
+        comando = _comando(text)
+        if comando == "/novo" and self.memory is not None:
+            await self._handle_novo(chat_id)
+            return
         if self.sheets is not None:
-            comando = _comando(text)
             if comando is not None:
                 await self._handle_command(chat_id, user_id, comando)
                 return
@@ -195,6 +210,11 @@ class BotService:
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message))
+
+    async def _handle_novo(self, chat_id: int) -> None:
+        """`/novo`: esquece a conversa; o próprio comando não entra na memória."""
+        self.memory.reset(chat_id)
+        await self.telegram.send_message(chat_id, MSG_NOVA_CONVERSA)
 
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
         """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
@@ -246,12 +266,15 @@ class BotService:
     async def _process_text(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
     ) -> None:
-        """Roteia o texto entre escrita, leitura e outro."""
+        """Roteia o texto entre escrita, conversa/leitura e outro (com memória, se houver)."""
+        ctx = self._contexto(chat_id)
+        if self.memory is not None:
+            await self.memory.record(chat_id, "user", text)
         try:
             rota = await self.router.route(text)
         except RouterError:
             logger.exception("Falha ao rotear a mensagem")
-            await self.telegram.send_message(chat_id, MSG_ROUTER_FAILED)
+            await self._responder(chat_id, MSG_ROUTER_FAILED)
             return
         logger.info(
             "Mensagem roteada: intencao=%s origem=%s confianca=%.3f",
@@ -261,10 +284,37 @@ class BotService:
         )
         if rota.intencao is Intencao.ESCRITA:
             await self._handle_escrita(chat_id, user_id, text, recebido_em)
+        elif self.chat_agent is not None:
+            await self._handle_chat(chat_id, user_id, text, recebido_em, ctx)
         elif rota.intencao is Intencao.LEITURA:
             await self._handle_leitura(chat_id, user_id, text, recebido_em)
         else:
-            await self.telegram.send_message(chat_id, MSG_OUTRO)
+            await self._responder(chat_id, MSG_OUTRO)
+
+    async def _responder(self, chat_id: int, texto: str, **kwargs: Any) -> None:
+        """Envia uma resposta de texto e, com memória, a grava como turno do assistente."""
+        await self.telegram.send_message(chat_id, texto, **kwargs)
+        if self.memory is not None and texto.strip():
+            await self.memory.record(chat_id, "assistant", texto)
+
+    def _contexto(self, chat_id: int) -> Context:
+        """Contexto da conversa antes da mensagem atual (vazio sem memória)."""
+        if self.memory is None:
+            return Context(summary=None, recent=())
+        return self.memory.context(chat_id)
+
+    def _purgar_memoria(self) -> None:
+        """Limpa as conversas expiradas, no máximo uma vez por hora (pelo `clock`)."""
+        if self.memory is None:
+            return
+        agora = self.clock()
+        if self._ultimo_purge is not None and agora - self._ultimo_purge < timedelta(hours=1):
+            return
+        try:
+            self.memory.store.purge_expired()
+        except Exception:  # noqa: BLE001 - limpeza não pode derrubar o atendimento
+            logger.exception("Falha ao limpar conversas expiradas")
+        self._ultimo_purge = agora
 
     async def _handle_escrita(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
@@ -274,21 +324,65 @@ class BotService:
             resultado = await self.extractor.extract(text, recebido_em)
         except ExtractionError:
             logger.exception("Falha ao extrair o pagamento")
-            await self.telegram.send_message(chat_id, MSG_EXTRACTION_FAILED)
+            await self._responder(chat_id, MSG_EXTRACTION_FAILED)
             return
         if resultado.erro:
-            await self.telegram.send_message(chat_id, MSG_NOT_EXPENSE.format(reason=resultado.erro))
+            await self._responder(chat_id, MSG_NOT_EXPENSE.format(reason=resultado.erro))
             return
         if resultado.pergunta:
-            await self.telegram.send_message(chat_id, resultado.pergunta)
+            await self._responder(chat_id, resultado.pergunta)
             return
         pagamento = resultado.pagamento
         pending_id = self.store.save(chat_id, user_id, pagamento)
-        await self.telegram.send_message(
+        await self._responder(
             chat_id,
             format_confirmacao(pagamento),
             reply_markup=confirmation_keyboard(pending_id),
         )
+
+    async def _handle_chat(
+        self,
+        chat_id: int,
+        user_id: int,
+        text: str,
+        recebido_em: datetime,
+        ctx: Context,
+    ) -> None:
+        """Responde uma conversa/consulta com o agente conversacional (T32)."""
+        try:
+            resposta = await self.chat_agent.answer(
+                text, recebido_em, ctx, self._registros_loader(user_id)
+            )
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
+            return
+        except ReadError:
+            logger.exception("Falha ao consultar a planilha")
+            await self._responder(chat_id, MSG_LEITURA_FAILED)
+            return
+        except ChatError:
+            logger.exception("Falha no agente conversacional")
+            await self._responder(chat_id, MSG_CHAT_FALHOU)
+            return
+        await self._responder(chat_id, resposta)
+
+    def _registros_loader(self, user_id: int) -> Callable[[], Awaitable[list[Any]]]:
+        """Carregador dos registros para as ferramentas do agente (lido no máximo 1x)."""
+        if self.sheets is not None:
+            return lambda: self.sheets.registros(user_id)
+        return self._registros_dono
+
+    async def _registros_dono(self) -> list[Any]:
+        """Lê a planilha única (modo dono) fora do event loop."""
+        repo = getattr(self.read_agent, "repo", None)
+        if repo is None:
+            raise ReadError("repositório da planilha não configurado")
+        return await asyncio.to_thread(repo.registros)
 
     async def _handle_leitura(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
@@ -302,13 +396,13 @@ class BotService:
             return
         except (SheetNotCreated, ReconnectRequired):
             logger.exception("Usuário sem planilha ou sem acesso ao Google")
-            await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
             return
         except ReadError:
             logger.exception("Falha ao consultar a planilha")
-            await self.telegram.send_message(chat_id, MSG_LEITURA_FAILED)
+            await self._responder(chat_id, MSG_LEITURA_FAILED)
             return
-        await self.telegram.send_message(chat_id, resposta)
+        await self._responder(chat_id, resposta)
 
     async def _consultar(self, user_id: int, text: str, recebido_em: datetime) -> str:
         """Resposta do agente de leitura; no modo multiusuário, com os registros do usuário."""
@@ -389,7 +483,10 @@ class BotService:
             return
         self.store.delete(pending_id)
         self._marcar_confirmado(pending_id)
-        await self.telegram.edit_message_text(chat_id, message_id, format_registrado(pagamento))
+        registrado = format_registrado(pagamento)
+        await self.telegram.edit_message_text(chat_id, message_id, registrado)
+        if self.memory is not None:
+            await self.memory.record(chat_id, "assistant", registrado)
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
 
     async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:

@@ -8,7 +8,7 @@ MSG_HELP = (
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
     "Comandos: /conectar para ligar a sua planilha do Google, /planilha para ver o link "
-    "dela e /desconectar para desligar a sua conta."
+    "dela, /desconectar para desligar a sua conta e /novo para começar uma conversa nova."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -102,5 +102,10 @@ MSG_PRECISA_CONECTAR = (
 # --- Agente conversacional (T32) ---
 MSG_CHAT_FALHOU = (
     "😕 Não consegui responder isso agora. Tente de novo em instantes ou mande o gasto que eu "
+    "registro para você."
+)
+MSG_NOVA_CONVERSA = (
+    "🆕 <b>Conversa nova!</b>\n\n"
+    "Esqueci o que estávamos falando. Pode mandar sua próxima pergunta ou o gasto que eu "
     "registro para você."
 )
