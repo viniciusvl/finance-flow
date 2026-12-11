@@ -265,6 +265,7 @@ def _build_login_deps(
     partes: _Multiusuario, telegram: TelegramClient, base_path: str = ""
 ) -> LoginDeps:
     """Dependências do router de login com as mesmas instâncias usadas pelo bot."""
+    from app.web_login import LoginDeps
 
     async def notify(t_id: int, texto: str) -> None:
         await telegram.send_message(t_id, texto)
