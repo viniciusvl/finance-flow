@@ -120,7 +120,10 @@ async def test_numero_da_pergunta_e_do_contexto_e_fundamentado():
     from app.conversation import Turn
 
     ctx = Context(
-        summary=None, recent=(Turn(role="assistant", text="Você gastou R$ 77,00", created_at=NOW),)
+        summary=None,
+        recent=(
+            Turn(id=1, chat_id=1, role="assistant", text="Você gastou R$ 77,00", created_at=NOW),
+        ),
     )
     llm = LLM([text("Os R$ 77,00 de antes, em 3 meses.")])
     out = await ChatAgent(api_key="x", client=llm).answer("e em 3 meses?", NOW, ctx, loader)
