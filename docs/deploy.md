@@ -7,6 +7,12 @@ Telegram registrado no domínio público.
 Ao longo deste guia, substitua o placeholder **`bot.SEU-DOMINIO.com`** pelo
 domínio real do bot.
 
+> **Produção atual:** o bot roda no servidor pessoal (Lightsail) sob
+> **https://agents.viniciusvl.com/finance-flow**, isolado do my-life-hub (que é o
+> dono do domínio). O passo a passo desse cenário está na
+> [seção 9](#9-deploy-em-agentsviniciusvlcomfinance-flow). As seções 1–8 descrevem
+> o deploy autônomo numa EC2 dedicada (domínio próprio e Nginx terminando o TLS).
+
 ## 1. EC2
 
 1. Crie uma instância **Ubuntu** (24.04 LTS recomendado) na AWS, tipo `t3.small`
@@ -243,3 +249,202 @@ docker compose logs -f bot
 O banco (`./data`) e as credenciais (`./secrets`) persistem entre rebuilds. Se o
 formato da planilha mudar, basta editar `config/planilha.yaml` e reiniciar o
 container (`docker compose restart bot`) — não é necessário rebuild.
+
+## 9. Deploy em agents.viniciusvl.com/finance-flow
+
+Este é o deploy em produção: o bot fica sob
+**https://agents.viniciusvl.com/finance-flow**, no mesmo servidor do my-life-hub,
+mas com **Compose, `.env`, volume e rede próprios**. O domínio pertence ao
+my-life-hub; este projeto instala apenas o próprio arquivo de `location` em
+`/etc/nginx/agents.viniciusvl.com.d/`, que faz proxy para o container deste
+projeto em `127.0.0.1:3030`. Nenhuma rota do finance-flow chega à API do
+my-life-hub (`127.0.0.1:3020`) e vice-versa.
+
+O `docker-compose.yml` fixa `name: finance-flow` e publica **somente**
+`127.0.0.1:3030:8000`, então containers, rede (`finance-flow_default`) e volume
+não colidem com outros projetos do servidor.
+
+### 9.1 Clonar e criar o `.env`
+
+1. Clone o repositório em `/opt/finance-flow` e entre no diretório (a produção
+   acompanha a branch `main`):
+
+   ```bash
+   sudo mkdir -p /opt/finance-flow
+   sudo chown "$USER":"$USER" /opt/finance-flow
+   git clone <url-do-repositorio> /opt/finance-flow
+   cd /opt/finance-flow
+   git checkout main
+   ```
+
+2. Crie as pastas de dados/segredos e o `.env` com permissão restrita:
+
+   ```bash
+   mkdir -p data secrets
+   cp .env.example .env
+   chmod 600 .env
+   ```
+
+   O `.env` guarda tokens e chaves: mantenha `600` (somente o dono lê/escreve) e
+   nunca versione.
+
+### 9.2 Variáveis de ambiente do subcaminho
+
+Edite o `.env` e ajuste pelo menos:
+
+```dotenv
+PUBLIC_BASE_URL=https://agents.viniciusvl.com/finance-flow
+OAUTH_REDIRECT_URI=https://agents.viniciusvl.com/finance-flow/oauth/callback
+```
+
+- `PUBLIC_BASE_URL` **sem barra final**. O app deriva dela o prefixo
+  `/finance-flow` e usa esse prefixo nos links e no `action` dos formulários.
+- `OAUTH_REDIRECT_URI` precisa ser **idêntico** ao cadastrado no cliente OAuth do
+  Google (passo 9.9), inclusive o prefixo e sem barra final.
+- Preencha também `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
+  `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` e `GOOGLE_SHEET_ID`
+  (veja a [seção 6](#6-variáveis-de-ambiente)).
+
+### 9.3 Gerar as chaves de criptografia
+
+Gere uma chave Fernet para cifrar os tokens do Google no banco:
+
+```bash
+python -m tools.gen_encryption_key
+```
+
+Cole o valor em `TOKEN_ENCRYPTION_KEYS` no `.env`. Para rotacionar, separe as
+chaves por vírgula: a primeira cifra, as seguintes decifram.
+
+### 9.4 Autorizar os usuários do Telegram
+
+Preencha `ALLOWED_USER_IDS` com os IDs do Telegram autorizados, separados por
+vírgula:
+
+```dotenv
+ALLOWED_USER_IDS=11111111,22222222
+```
+
+Se ainda não souber o ID, envie uma mensagem ao bot: quem não estiver autorizado
+recebe o próprio ID na resposta.
+
+### 9.5 Subir o container
+
+```bash
+docker compose up -d --build
+docker compose ps
+docker compose logs -f bot
+curl -fsS http://127.0.0.1:3030/health
+```
+
+O projeto Compose se chama `finance-flow` e o container publica apenas
+`127.0.0.1:3030`; o Nginx do domínio faz o proxy. O healthcheck continua batendo
+em `http://127.0.0.1:8000/health` **dentro** do container.
+
+### 9.6 Instalar os dois confs do Nginx
+
+O conf principal de `agents.viniciusvl.com` (do my-life-hub) já faz
+`include /etc/nginx/agents.viniciusvl.com.d/*.conf;`. Instale os arquivos deste
+projeto sem tocar no conf do domínio:
+
+```bash
+# Zona de rate limit própria (bloco http).
+sudo install -m 644 deploy/nginx/finance-flow-zones.conf \
+  /etc/nginx/conf.d/finance-flow-zones.conf
+
+# Locations do subcaminho (incluídos pelo servidor do domínio).
+sudo install -D -m 644 deploy/nginx/agents.viniciusvl.com.d/finance-flow.conf \
+  /etc/nginx/agents.viniciusvl.com.d/finance-flow.conf
+```
+
+O conf incluído só usa `location` de prefixo ou exato, remove `/finance-flow`
+antes do `proxy_pass` para `127.0.0.1:3030` e expõe apenas `/health`,
+`/telegram/webhook` (somente POST), `/conectar`, `/oauth/callback` e
+`/planilha/`; o resto de `/finance-flow/` retorna `404`.
+
+### 9.7 Validar e recarregar o Nginx
+
+```bash
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+`nginx -t` precisa passar antes do reload. Se falhar, confira se a pasta
+`/etc/nginx/agents.viniciusvl.com.d/` existe e se o conf do domínio inclui os
+arquivos dela.
+
+Teste pelo domínio:
+
+```bash
+curl -I https://agents.viniciusvl.com/finance-flow
+curl -fsS https://agents.viniciusvl.com/finance-flow/health
+```
+
+O primeiro comando deve responder `301` para `/finance-flow/`.
+
+### 9.8 Registrar o webhook do Telegram
+
+Com o HTTPS ativo, registre o webhook apontando para o subcaminho. O script lê
+`PUBLIC_BASE_URL` e `TELEGRAM_WEBHOOK_SECRET` do `.env`:
+
+```bash
+docker compose exec bot python scripts/set_webhook.py
+```
+
+Ou, com o ambiente local instalado e o mesmo `.env`:
+
+```bash
+python scripts/set_webhook.py
+```
+
+A URL registrada é
+`https://agents.viniciusvl.com/finance-flow/telegram/webhook`.
+
+### 9.9 Google Cloud Console
+
+No **Google Cloud Console**, abra o cliente OAuth **Web application** usado por
+este bot e adicione o redirect URI autorizado:
+
+```text
+https://agents.viniciusvl.com/finance-flow/oauth/callback
+```
+
+Cadastre exatamente a mesma URL de `OAUTH_REDIRECT_URI` (prefixo incluído, sem
+barra final). Compartilhe a planilha com a conta de serviço conforme a
+[seção 5](#5-google-sheets), se aplicável.
+
+### 9.10 Atualizar
+
+Dentro de `/opt/finance-flow`:
+
+```bash
+git pull
+docker compose up -d --build
+docker compose logs -f bot
+```
+
+`docker compose` usa o próprio `.env`, volume (`./data`) e rede do projeto
+`finance-flow`; não há rebuild nem restart de outros projetos do servidor. Se
+apenas `config/planilha.yaml` mudou, `docker compose restart bot` basta.
+
+### 9.11 Desfazer sem afetar outros projetos
+
+Para remover o finance-flow do servidor:
+
+```bash
+cd /opt/finance-flow
+docker compose -p finance-flow down
+
+# Remove só os confs deste projeto; o conf do domínio (my-life-hub) fica intacto.
+sudo rm -f /etc/nginx/conf.d/finance-flow-zones.conf
+sudo rm -f /etc/nginx/agents.viniciusvl.com.d/finance-flow.conf
+
+sudo nginx -t
+sudo systemctl reload nginx
+```
+
+O `down` remove containers e a rede do projeto `finance-flow` (os dados em
+`./data` permanecem no disco). Depois de remover os confs, faça também o
+`deleteWebhook` do Telegram
+(`curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/deleteWebhook"`) para o
+bot parar de receber updates.
