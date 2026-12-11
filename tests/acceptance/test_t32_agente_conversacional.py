@@ -105,7 +105,11 @@ def test_tools_definidas():
     from app.chat_agent import TOOLS
 
     nomes = {t["function"]["name"] for t in TOOLS}
-    assert nomes == {
+    # T34 acrescenta ferramentas de cálculo; todas continuam só de leitura.
+    assert not any(
+        verbo in nome for nome in nomes for verbo in ("registr", "grav", "salv", "apag", "edit")
+    )
+    assert nomes >= {
         "total_periodo",
         "total_por_categoria",
         "total_por_metodo",
