@@ -253,6 +253,46 @@ def _registros_json(registros: list[Registro]) -> list[dict[str, Any]]:
     return [_registro_json(registro) for registro in registros]
 
 
+def _periodo_txt(inicio: date, fim: date) -> str:
+    """ "de AAAA-MM-DD a AAAA-MM-DD" para os textos prontos."""
+    return f"de {inicio.isoformat()} a {fim.isoformat()}"
+
+
+def _totais_txt(totais: dict[str, Any]) -> str:
+    """Totais por moeda formatados e unidos por " + "."""
+    return " + ".join(format_valor(moeda, valor) for moeda, valor in sorted(totais.items()))
+
+
+def _filtros_txt(categoria: str | list[str] | None, metodo: str | None) -> str:
+    """Sufixo descrevendo os filtros aplicados (vazio sem filtros)."""
+    partes = []
+    if categoria is not None:
+        lista = [categoria] if isinstance(categoria, str) else categoria
+        partes.append("categoria: " + ", ".join(lista))
+    if metodo is not None:
+        partes.append(f"pagamento: {metodo}")
+    return f" ({'; '.join(partes)})" if partes else ""
+
+
+def _registro_txt(registro: Registro) -> str:
+    """Um gasto em uma linha curta para os textos prontos."""
+    extra = f", {registro.quant_parcelas}x" if registro.quant_parcelas > 1 else ""
+    descricao = registro.descricao or registro.categoria
+    return (
+        f"{registro.data.isoformat()} {descricao} "
+        f"{format_valor(registro.moeda, registro.valor_compra)} "
+        f"({registro.categoria}, {registro.metodo_pagamento}{extra})"
+    )
+
+
+def _grupos_txt(rotulo: str, inicio: date, fim: date, grupos: dict[str, dict[str, Any]]) -> str:
+    """Texto pronto dos totais agrupados por categoria ou forma de pagamento."""
+    if not grupos:
+        return f"Não há gastos registrados {_periodo_txt(inicio, fim)}."
+    itens = "; ".join(f"{chave}: {_totais_txt(totais)}" for chave, totais in grupos.items())
+    return f"Por {rotulo} {_periodo_txt(inicio, fim)}: {itens}."
+
+
 class ChatAgent:
     """Conversa com o usuário e consulta a planilha com ferramentas só de leitura."""
 
@@ -455,6 +495,12 @@ class ChatAgent:
             resultado["categoria"] = categoria
         if metodo is not None:
             resultado["metodo_pagamento"] = metodo
+        filtros = _filtros_txt(categoria, metodo)
+        base = f"D{_periodo_txt(inicio, fim)[1:]}{filtros}"
+        if totais:
+            resultado["texto"] = f"{base} você gastou {_totais_txt(totais)}."
+        else:
+            resultado["texto"] = f"{base} não há gastos registrados."
         return resultado
 
     async def _total_por_categoria(
@@ -469,6 +515,7 @@ class ChatAgent:
             "inicio": inicio.isoformat(),
             "fim": fim.isoformat(),
             "por_categoria": {chave: _totais_json(totais) for chave, totais in grupos.items()},
+            "texto": _grupos_txt("categoria", inicio, fim, grupos),
         }
 
     async def _total_por_metodo(
@@ -483,6 +530,7 @@ class ChatAgent:
             "inicio": inicio.isoformat(),
             "fim": fim.isoformat(),
             "por_metodo": {chave: _totais_json(totais) for chave, totais in grupos.items()},
+            "texto": _grupos_txt("forma de pagamento", inicio, fim, grupos),
         }
 
     async def _ultimos_gastos(
@@ -492,7 +540,12 @@ class ChatAgent:
     ) -> dict[str, Any]:
         """Os `n` gastos mais recentes."""
         n = _parse_n_arg(argumentos.get("n"))
-        return {"gastos": _registros_json(ultimos(await registros(), n))}
+        selecionados = ultimos(await registros(), n)
+        if selecionados:
+            texto = "Últimos gastos: " + "; ".join(_registro_txt(r) for r in selecionados) + "."
+        else:
+            texto = "Não há gastos registrados."
+        return {"gastos": _registros_json(selecionados), "texto": texto}
 
     async def _parcelas_futuras(
         self,
@@ -501,8 +554,17 @@ class ChatAgent:
     ) -> dict[str, Any]:
         """Parcelas futuras por mês, com os valores formatados."""
         meses = parcelas_futuras(await registros(), hoje)
+        if meses:
+            texto = (
+                "Parcelas futuras: "
+                + "; ".join(f"{mes} {_totais_txt(totais)}" for mes, totais in meses.items())
+                + "."
+            )
+        else:
+            texto = "Não há parcelas futuras."
         return {
             "meses": {chave: _totais_json(totais) for chave, totais in meses.items()},
+            "texto": texto,
         }
 
     async def _buscar_gastos(
@@ -533,7 +595,16 @@ class ChatAgent:
             reverse=True,
         )
         selecionados = [registro for _, registro in ordenados[:_MAX_RESULTADOS_BUSCA]]
+        if selecionados:
+            texto = (
+                f"Encontrei {len(selecionados)} gasto(s) para '{original}': "
+                + "; ".join(_registro_txt(r) for r in selecionados)
+                + "."
+            )
+        else:
+            texto = f"Não encontrei gastos para '{original}'."
         return {
-            "texto": original,
+            "busca": original,
             "gastos": _registros_json(selecionados),
+            "texto": texto,
         }
