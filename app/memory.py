@@ -3,15 +3,23 @@
 Spec: specs/tasks/T31-compactacao-contexto.md
 """
 
+import json
 import logging
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
+
+from openai import AsyncOpenAI
 
 from app.conversation import ConversationStore, Summary, Turn
+from app.prompts import SUMMARY_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 
 SUMMARY_PREFIX = "Resumo da conversa até aqui:\n"
+
+_MAX_FATOS = 10
+_NO_PREVIOUS_SUMMARY = "(sem resumo anterior)"
+_ROLE_LABELS = {"user": "Usuário", "assistant": "Assistente"}
 
 
 class SummarizerError(Exception):
@@ -24,6 +32,89 @@ class Summarizer(Protocol):
     async def summarize(self, previous: Summary | None, turns: list[Turn]) -> Summary:
         """Atualiza o resumo anterior com os turnos novos."""
         ...
+
+
+class DeepSeekSummarizer:
+    """Atualiza o resumo estruturado da conversa chamando a API do DeepSeek."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = "deepseek-flash",
+        base_url: str = "https://api.deepseek.com",
+        client: Any | None = None,
+    ) -> None:
+        # `client` permite injetar um fake nos testes; em produção, openai.AsyncOpenAI.
+        self.model = model
+        self.base_url = base_url
+        self.client: Any = (
+            client if client is not None else AsyncOpenAI(api_key=api_key, base_url=base_url)
+        )
+
+    def _build_messages(self, previous: Summary | None, turns: list[Turn]) -> list[dict[str, str]]:
+        """Monta o system (prompt fixo) e o user (resumo anterior + turnos novos)."""
+        anterior = previous.to_text() if previous is not None else ""
+        if not anterior:
+            anterior = _NO_PREVIOUS_SUMMARY
+        linhas = [f"{_ROLE_LABELS.get(turn.role, turn.role)}: {turn.text}" for turn in turns]
+        user = f"Resumo anterior:\n{anterior}\n\nTurnos novos:\n" + "\n".join(linhas)
+        return [
+            {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+            {"role": "user", "content": user},
+        ]
+
+    async def summarize(self, previous: Summary | None, turns: list[Turn]) -> Summary:
+        """Chama o LLM e devolve o resumo atualizado (fatos cortados em 10)."""
+        messages = self._build_messages(previous, turns)
+        try:
+            response = await self.client.chat.completions.create(
+                model=self.model,
+                temperature=0,
+                response_format={"type": "json_object"},
+                messages=messages,
+            )
+        except Exception as exc:
+            raise SummarizerError("falha ao resumir a conversa") from exc
+        return self._parse_response(response)
+
+    @staticmethod
+    def _parse_response(response: Any) -> Summary:
+        """Interpreta a resposta do LLM; qualquer formato inesperado é `SummarizerError`."""
+        try:
+            content = response.choices[0].message.content
+        except (AttributeError, IndexError, KeyError, TypeError) as exc:
+            raise SummarizerError("resposta do LLM sem conteúdo") from exc
+        if not isinstance(content, str):
+            raise SummarizerError("resposta do LLM sem conteúdo")
+        try:
+            data = json.loads(content)
+        except (ValueError, TypeError) as exc:
+            raise SummarizerError("resposta do LLM não é JSON válido") from exc
+        if not isinstance(data, dict):
+            raise SummarizerError("resposta do LLM não é um objeto JSON")
+
+        campos: dict[str, str] = {}
+        for chave in (
+            "topico",
+            "periodo_em_foco",
+            "filtros",
+            "pagamento_em_edicao",
+            "preferencias",
+        ):
+            valor = data.get(chave)
+            if valor is None:
+                valor = ""
+            if not isinstance(valor, str):
+                raise SummarizerError(f"campo {chave!r} inválido no resumo")
+            campos[chave] = valor
+
+        fatos = data.get("fatos")
+        if fatos is None:
+            fatos = []
+        if not isinstance(fatos, list) or not all(isinstance(fato, str) for fato in fatos):
+            raise SummarizerError("campo 'fatos' inválido no resumo")
+
+        return Summary(fatos=tuple(fatos[:_MAX_FATOS]), **campos)
 
 
 @dataclass(frozen=True)
