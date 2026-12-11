@@ -1,8 +1,10 @@
 """Aplicação FastAPI que recebe o webhook do Telegram.
 
 Rodar: uvicorn --factory app.main:create_app --host 0.0.0.0 --port 8000
-Spec: specs/tasks/T08-webhook-app.md
+Specs: specs/tasks/T08-webhook-app.md e specs/tasks/T26-multiusuario-bot.md
 """
+
+from __future__ import annotations
 
 import json
 import logging
@@ -10,11 +12,25 @@ import secrets
 from collections import deque
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 from app.config import Settings, get_settings
+
+if TYPE_CHECKING:
+    from app.crypto import TokenCipher
+    from app.google_credentials import CredentialProvider
+    from app.google_oauth import GoogleOAuthClient
+    from app.oauth_state import OAuthStateStore
+    from app.setup_session import SetupSessionStore
+    from app.sheet_creator import SheetCreator
+    from app.sheet_schema import SheetSchema
+    from app.telegram_api import TelegramClient
+    from app.user_sheets import UserSheets
+    from app.users import UserRepository
+    from app.web_login import LoginDeps
 
 WEBHOOK_PATH = "/telegram/webhook"
 SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token"
@@ -25,22 +41,154 @@ class UpdateHandler(Protocol):
     async def handle_update(self, update: dict[str, Any]) -> None: ...
 
 
-def build_service(settings: Settings) -> UpdateHandler:
-    """Monta o BotService real com todas as dependências. Ver spec T08."""
+@dataclass(frozen=True)
+class _Multiusuario:
+    """Peças compartilhadas entre o bot e as rotas de login no modo multiusuário."""
+
+    schema: SheetSchema
+    cipher: TokenCipher
+    states: OAuthStateStore
+    users: UserRepository
+    sessions: SetupSessionStore
+    oauth: GoogleOAuthClient
+    credentials: CredentialProvider
+    creator: SheetCreator
+    user_sheets: UserSheets
+
+
+def build_service(settings: Settings, multiusuario: _Multiusuario | None = None) -> UpdateHandler:
+    """Monta o BotService real: modo multiusuário se ativo, senão modo dono (T08/T26)."""
+    if settings.multiusuario_ativo:
+        partes = multiusuario if multiusuario is not None else _build_multiusuario(settings)
+        return _build_service_multiusuario(settings, partes)
+    return _build_service_dono(settings)
+
+
+def _build_chat_parts(settings: Settings) -> tuple[Any, Any]:
+    """Memória da conversa e agente conversacional (T32), se `chat_enabled`."""
+    if not settings.chat_enabled:
+        return None, None
+
+    from app.chat_agent import ChatAgent
+    from app.conversation import ConversationStore
+    from app.memory import ConversationMemory, DeepSeekSummarizer
+
+    store = ConversationStore(settings.db_path, ttl_seconds=settings.memory_ttl_seconds)
+    store.init()
+    summarizer = DeepSeekSummarizer(
+        api_key=settings.deepseek_api_key,
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+    )
+    memory = ConversationMemory(
+        store,
+        summarizer,
+        keep_recent=settings.memory_keep_recent,
+        compact_after=settings.memory_compact_after,
+        max_context_chars=settings.memory_max_context_chars,
+    )
+    chat_agent = ChatAgent(
+        api_key=settings.deepseek_api_key,
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+        timezone=settings.timezone,
+    )
+    return memory, chat_agent
+
+
+def _build_service_dono(settings: Settings) -> UpdateHandler:
+    """Monta o BotService na planilha única de service account. Ver spec T08."""
     from app.bot import BotService
     from app.payment import Pagamento
-    from app.payment_extractor import PaymentExtractor
     from app.pending_store import PendingStore
     from app.queries import GastosRepository
     from app.read_agent import ReadAgent
-    from app.router import DeepSeekIntentFallback, IntentRouter
     from app.sheet_schema import SheetSchema
     from app.sheets import PagamentoSheetWriter
-    from app.stt import WhisperTranscriber
     from app.telegram_api import TelegramClient
 
     schema = SheetSchema.load(settings.sheet_schema_path)
     telegram = TelegramClient(settings.telegram_bot_token)
+    transcriber, router, extractor = _build_llm_parts(settings, schema)
+    writer = PagamentoSheetWriter.from_service_account(
+        settings.google_service_account_file, settings.google_sheet_id, schema
+    )
+    read_agent = ReadAgent(
+        api_key=settings.deepseek_api_key,
+        repo=GastosRepository(writer.worksheet, schema),
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+        timezone=settings.timezone,
+    )
+    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
+    store.init()
+    memory, chat_agent = _build_chat_parts(settings)
+    return BotService(
+        telegram,
+        transcriber,
+        router,
+        extractor,
+        read_agent,
+        store,
+        writer,
+        allowed_user_ids=set(settings.allowed_user_ids),
+        timezone=settings.timezone,
+        memory=memory,
+        chat_agent=chat_agent,
+    )
+
+
+def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> UpdateHandler:
+    """Monta o BotService com uma planilha por pessoa (T26), sem service account."""
+    from app.bot import BotService
+    from app.connect import ConnectService
+    from app.payment import Pagamento
+    from app.pending_store import PendingStore
+    from app.read_agent import ReadAgent
+    from app.sheet_recovery import SheetRecovery
+    from app.telegram_api import TelegramClient
+
+    telegram = TelegramClient(settings.telegram_bot_token)
+    transcriber, router, extractor = _build_llm_parts(settings, partes.schema)
+    # Os registros da leitura vêm sempre por parâmetro (`UserSheets.registros`).
+    read_agent = ReadAgent(
+        api_key=settings.deepseek_api_key,
+        repo=None,
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+        timezone=settings.timezone,
+    )
+    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
+    store.init()
+    recovery = SheetRecovery(telegram, partes.creator, partes.user_sheets)
+    connect = ConnectService(
+        partes.states, partes.users, partes.user_sheets, settings.public_base_url
+    )
+    memory, chat_agent = _build_chat_parts(settings)
+    return BotService(
+        telegram,
+        transcriber,
+        router,
+        extractor,
+        read_agent,
+        store,
+        None,
+        allowed_user_ids=set(settings.allowed_user_ids),
+        timezone=settings.timezone,
+        sheets=partes.user_sheets,
+        recovery=recovery,
+        connect=connect,
+        memory=memory,
+        chat_agent=chat_agent,
+    )
+
+
+def _build_llm_parts(settings: Settings, schema: SheetSchema) -> tuple[Any, Any, Any]:
+    """Transcritor (STT), roteador de intenção (Jev) e extrator, comuns aos dois modos."""
+    from app.payment_extractor import PaymentExtractor
+    from app.router import DeepSeekIntentFallback, IntentRouter
+    from app.stt import WhisperTranscriber
+
     transcriber = WhisperTranscriber(
         api_key=settings.whisper_api_key,
         model=settings.whisper_model,
@@ -67,49 +215,108 @@ def build_service(settings: Settings) -> UpdateHandler:
         default_currency=settings.default_currency,
         timezone=settings.timezone,
     )
-    writer = PagamentoSheetWriter.from_service_account(
-        settings.google_service_account_file, settings.google_sheet_id, schema
+    return transcriber, router, extractor
+
+
+def _build_multiusuario(settings: Settings) -> _Multiusuario:
+    """Monta repositórios, stores e clientes do modo multiusuário no mesmo banco."""
+    from app.crypto import TokenCipher
+    from app.google_credentials import CredentialProvider
+    from app.google_oauth import GoogleOAuthClient
+    from app.oauth_state import OAuthStateStore
+    from app.setup_session import SetupSessionStore
+    from app.sheet_creator import SheetCreator
+    from app.sheet_schema import SheetSchema
+    from app.user_sheets import UserSheets
+    from app.users import UserRepository
+
+    cipher = TokenCipher(_token_keys(settings.token_encryption_keys))
+    schema = SheetSchema.load(settings.sheet_schema_path)
+    states = OAuthStateStore(settings.db_path, cipher)
+    users = UserRepository(settings.db_path, cipher)
+    sessions = SetupSessionStore(settings.db_path)
+    for store in (states, users, sessions):
+        store.init()
+    oauth = GoogleOAuthClient(
+        settings.google_oauth_client_id,
+        settings.google_oauth_client_secret,
+        settings.oauth_redirect_uri,
     )
-    read_agent = ReadAgent(
-        api_key=settings.deepseek_api_key,
-        repo=GastosRepository(writer.worksheet, schema),
-        model=settings.deepseek_model,
-        base_url=settings.deepseek_base_url,
-        timezone=settings.timezone,
-    )
-    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
-    store.init()
-    return BotService(
-        telegram,
-        transcriber,
-        router,
-        extractor,
-        read_agent,
-        store,
-        writer,
-        allowed_user_ids=set(settings.allowed_user_ids),
-        timezone=settings.timezone,
+    credentials = CredentialProvider(users, oauth)
+    return _Multiusuario(
+        schema=schema,
+        cipher=cipher,
+        states=states,
+        users=users,
+        sessions=sessions,
+        oauth=oauth,
+        credentials=credentials,
+        creator=SheetCreator(credentials, users, schema, settings.timezone),
+        user_sheets=UserSheets(credentials, users, schema),
     )
 
 
-def create_app(settings: Settings | None = None, service: UpdateHandler | None = None) -> FastAPI:
-    """Cria a aplicação FastAPI do webhook do Telegram. Ver spec T08."""
+def _token_keys(valor: str) -> list[str]:
+    """Chaves Fernet separadas por vírgula, sem espaços nem entradas vazias."""
+    return [chave.strip() for chave in valor.split(",") if chave.strip()]
+
+
+def _build_login_deps(
+    partes: _Multiusuario, telegram: TelegramClient, base_path: str = ""
+) -> LoginDeps:
+    """Dependências do router de login com as mesmas instâncias usadas pelo bot."""
+
+    async def notify(t_id: int, texto: str) -> None:
+        await telegram.send_message(t_id, texto)
+
+    return LoginDeps(
+        states=partes.states,
+        oauth=partes.oauth,
+        users=partes.users,
+        sessions=partes.sessions,
+        creator=partes.creator,
+        notify=notify,
+        base_path=base_path,
+    )
+
+
+def create_app(
+    settings: Settings | None = None,
+    service: UpdateHandler | None = None,
+    login_deps: LoginDeps | None = None,
+) -> FastAPI:
+    """Cria a aplicação FastAPI do webhook do Telegram. Ver specs T08 e T26."""
+    from app.telegram_api import TelegramClient
+    from app.web_login import build_login_router
+
     settings = settings or get_settings()
     if not settings.telegram_webhook_secret:
         raise ValueError("telegram_webhook_secret não configurado")
     logging.basicConfig(level=settings.log_level)
 
+    # No modo dono as rotas de login não existem (404).
+    multiusuario = _build_multiusuario(settings) if settings.multiusuario_ativo else None
+    login_telegram: TelegramClient | None = None
+    if multiusuario is not None and login_deps is None:
+        login_telegram = TelegramClient(settings.telegram_bot_token)
+        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        handler = service if service is not None else build_service(settings)
+        handler = service if service is not None else build_service(settings, multiusuario)
         app.state.service = handler
         try:
             yield
         finally:
             if service is None:
                 await _close_handler(handler)
+            if login_telegram is not None:
+                await login_telegram.aclose()
 
     app = FastAPI(title="ai-agent-financas", lifespan=lifespan)
+
+    if multiusuario is not None and login_deps is not None:
+        app.include_router(build_login_router(login_deps))
 
     seen_update_ids: set[int] = set()
     recent_update_ids: deque[int] = deque(maxlen=MAX_SEEN_UPDATE_IDS)

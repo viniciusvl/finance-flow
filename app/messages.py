@@ -6,7 +6,9 @@ MSG_HELP = (
     "• <i>gastei 35 reais no almoço, paguei no pix</i>\n"
     "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
-    "Também respondo perguntas como <i>quanto gastei esta semana?</i>"
+    "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
+    "Comandos: /conectar para ligar a sua planilha do Google, /planilha para ver o link "
+    "dela, /desconectar para desligar a sua conta e /novo para começar uma conversa nova."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -41,3 +43,69 @@ MSG_LEITURA_NAO_SUPORTADA = (
 MSG_LEITURA_FAILED = "😕 Não consegui consultar a planilha agora. Tente novamente em instantes."
 MSG_NENHUM_GASTO = "nenhum gasto registrado"
 MSG_NENHUMA_PARCELA = "nenhuma parcela futura"
+
+
+# --- Login com Google / planilha por usuário (T23) ---
+MSG_PLANILHA_CRIADA = (
+    "✅ <b>Conta Google conectada!</b>\n\n"
+    "Criei a sua planilha <b>Controle de gastos</b> no seu Google Drive:\n{url}\n\n"
+    "Já pode me mandar seus gastos por texto ou áudio."
+)
+MSG_CONTA_RECONECTADA = (
+    "🔄 <b>Conta Google reconectada.</b> Sua planilha continua a mesma; "
+    "pode seguir mandando seus gastos."
+)
+MSG_CONEXAO_CANCELADA = (
+    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar para tentar de novo."
+)
+
+# --- Planilha excluída (T29) ---
+MSG_PLANILHA_EXCLUIDA = (
+    "⚠️ <b>Não encontrei a sua planilha.</b>\n\n"
+    "A planilha <b>Controle de gastos</b> não existe mais: parece que foi excluída do seu "
+    "Google Drive (ou eu perdi o acesso a ela). Sem ela, não consigo gravar nem consultar "
+    "seus gastos.\n\n"
+    "Quer que eu crie uma planilha nova?"
+)
+MSG_PLANILHA_RECRIADA = (
+    "✅ <b>Planilha nova criada!</b>\n{url}\n\n"
+    "Se você tinha um gasto esperando, toque em <b>Confirmar</b> nele de novo para gravá-lo."
+)
+MSG_PLANILHA_NAO_RECRIADA = (
+    "Tudo bem, não criei uma planilha nova. Quando você me mandar um gasto, eu pergunto de novo."
+)
+MSG_RECONECTAR = (
+    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar para entrar de novo."
+)
+MSG_CALLBACK_PLANILHA_CRIADA = "Planilha criada!"
+MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes."
+
+# --- Comandos do modo multiusuário (T26) ---
+MSG_CONECTAR = (
+    "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
+    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}"
+)
+MSG_DESCONECTADO = (
+    "✅ <b>Conta desconectada.</b>\n\n"
+    "Apaguei os acessos guardados aqui. A sua planilha no Google <b>não</b> foi apagada. "
+    "Quando quiser, envie /conectar para ligar de novo."
+)
+MSG_NAO_CONECTADO = (
+    "🤔 Você ainda não tem uma conta conectada. Envie /conectar para ligar a sua planilha."
+)
+MSG_SUA_PLANILHA = "📄 Esta é a sua planilha de gastos:\n{url}"
+MSG_PRECISA_CONECTAR = (
+    "🔑 Você precisa conectar a sua conta Google para eu gravar e consultar seus gastos. "
+    "Envie /conectar para começar."
+)
+
+# --- Agente conversacional (T32) ---
+MSG_CHAT_FALHOU = (
+    "😕 Não consegui responder isso agora. Tente de novo em instantes ou mande o gasto que eu "
+    "registro para você."
+)
+MSG_NOVA_CONVERSA = (
+    "🆕 <b>Conversa nova!</b>\n\n"
+    "Esqueci o que estávamos falando. Pode mandar sua próxima pergunta ou o gasto que eu "
+    "registro para você."
+)

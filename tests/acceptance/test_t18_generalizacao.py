@@ -185,5 +185,6 @@ def test_arquivos_do_nginx_renomeados():
     assert sorted(p.name for p in nginx.glob("*.conf")) == [
         "ai-agent-financas.conf",
         "ai-agent-financas.http-only.conf",
+        "finance-flow-zones.conf",  # acrescentado pela T33
     ]
     assert "ai-agent-financas.conf" in (ROOT / "docs" / "deploy.md").read_text(encoding="utf-8")

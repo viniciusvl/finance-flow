@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -36,7 +37,14 @@ class Settings(BaseSettings):
     # Schema da planilha (formato padrão)
     sheet_schema_path: str = "config/planilha.yaml"
 
-    # Google Sheets
+    # Google Sheets (modo multiusuário)
+    # Login com Google (OAuth) — vazio = modo multiusuário desligado
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: str = ""
+    oauth_redirect_uri: str = ""
+    # Chaves Fernet separadas por vírgula (a primeira cifra, todas decifram).
+    # Vazio = modo multiusuário desligado.
+    token_encryption_keys: str = ""
     google_service_account_file: str = "secrets/google-service-account.json"
     google_sheet_id: str = ""
     google_worksheet_name: str = "Gastos"
@@ -47,6 +55,13 @@ class Settings(BaseSettings):
     db_path: str = "data/bot.db"
     pending_ttl_seconds: int = 86400
     log_level: str = "INFO"
+
+    # Agente conversacional (T32)
+    memory_ttl_seconds: int = 21600
+    memory_keep_recent: int = 6
+    memory_compact_after: int = 12
+    memory_max_context_chars: int = 6000
+    chat_enabled: bool = True
 
     @field_validator("allowed_user_ids", mode="before")
     @classmethod
@@ -64,6 +79,39 @@ class Settings(BaseSettings):
     @classmethod
     def _strip_trailing_slash(cls, value: str) -> str:
         return value.rstrip("/")
+
+    def _oauth_valores(self) -> dict[str, str]:
+        """Variáveis do modo multiusuário, na ordem da spec."""
+        return {
+            "GOOGLE_OAUTH_CLIENT_ID": self.google_oauth_client_id,
+            "GOOGLE_OAUTH_CLIENT_SECRET": self.google_oauth_client_secret,
+            "OAUTH_REDIRECT_URI": self.oauth_redirect_uri,
+            "TOKEN_ENCRYPTION_KEYS": self.token_encryption_keys,
+        }
+
+    def oauth_config_faltando(self) -> list[str]:
+        """Variáveis do modo multiusuário faltando.
+
+        Se nenhuma foi preenchida, o modo está desligado e a lista é vazia. Se alguma foi,
+        devolve os nomes (em maiúsculas) das que faltam.
+        """
+        valores = self._oauth_valores()
+        if not any(valor.strip() for valor in valores.values()):
+            return []
+        return [nome for nome, valor in valores.items() if not valor.strip()]
+
+    @property
+    def base_path(self) -> str:
+        """Prefixo público do app (path de `public_base_url`), sem barra final.
+
+        `"https://x.com/finance-flow/"` → `"/finance-flow"`; sem path → `""`.
+        """
+        return urlsplit(self.public_base_url).path.rstrip("/")
+
+    @property
+    def multiusuario_ativo(self) -> bool:
+        """`True` só com as 4 variáveis do modo multiusuário preenchidas."""
+        return all(valor.strip() for valor in self._oauth_valores().values())
 
 
 @lru_cache

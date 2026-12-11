@@ -1,0 +1,61 @@
+# Avaliações manuais do agente conversacional (spec T32). Não roda no CI.
+#
+# Cada conversa tem:
+# - id: identificador do caso;
+# - turnos: mensagens do usuário, na ordem (multi-turno);
+# - espera: o que a última resposta deve conter ou fazer.
+conversas:
+  - id: c001
+    turnos:
+      - "quanto gastei em setembro?"
+      - "e no mês passado?"
+    espera: "O follow-up resolve 'mês passado' como agosto e informa o total, sem repetir setembro."
+
+  - id: c002
+    turnos:
+      - "quanto gastei no mês passado?"
+      - "e só no cartão?"
+    espera: "O follow-up mantém o período anterior e filtra por cartão de crédito."
+
+  - id: c003
+    turnos:
+      - "quais foram os gastos com farmácia?"
+    espera: "Usa buscar_gastos e lista os registros com farmácia na descrição ou categoria."
+
+  - id: c004
+    turnos:
+      - "quanto gastei em outubro?"
+      - "quais foram os gastos com farmácia?"
+    espera: "Busca por texto ignorando maiúsculas e acentos, independente do período anterior."
+
+  - id: c005
+    turnos:
+      - "onde estou gastando mais?"
+    espera: "Usa total_por_categoria e destaca as categorias com maior gasto no período."
+
+  - id: c006
+    turnos:
+      - "quanto foi o último Uber?"
+    espera: "Usa buscar_gastos ou ultimos_gastos e informa o valor do Uber mais recente."
+
+  - id: c007
+    turnos:
+      - "quais são as parcelas futuras?"
+    espera: "Usa parcelas_futuras e lista as compras parceladas ainda por vir."
+
+  - id: c008
+    turnos:
+      - "qual a previsão do tempo para amanhã?"
+    espera: "Recusa com educação por estar fora do escopo de finanças pessoais e diz o que o bot faz."
+
+  - id: c009
+    turnos:
+      - "quanto gastei em setembro?"
+      - "/novo"
+      - "e no mês passado?"
+    espera: "Após /novo o contexto é esquecido: a última resposta não usa setembro como referência."
+
+  - id: c010
+    turnos:
+      - "anota 30 reais de farmácia no débito"
+    espera: "Não grava pelo agente: orienta a pessoa a mandar a mensagem do gasto para o fluxo de registro."

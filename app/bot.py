@@ -7,26 +7,38 @@ Spec: specs/tasks/T16-bot-flow-v2.md
 import asyncio
 import html
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app import sheet_recovery
+from app.chat_agent import ChatError
 from app.extractor import ExtractionError
+from app.google_credentials import ReconnectRequired
+from app.memory import Context
 from app.messages import (
     MSG_CALLBACK_CANCELLED,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
+    MSG_CHAT_FALHOU,
+    MSG_CONECTAR,
+    MSG_DESCONECTADO,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
     MSG_HELP,
     MSG_LEITURA_FAILED,
+    MSG_NAO_CONECTADO,
     MSG_NOT_EXPENSE,
     MSG_NOT_OWNER,
+    MSG_NOVA_CONVERSA,
     MSG_OUTRO,
+    MSG_PRECISA_CONECTAR,
     MSG_ROUTER_FAILED,
     MSG_SAVE_FAILED,
     MSG_SAVED_HEADER,
+    MSG_SUA_PLANILHA,
     MSG_TRANSCRIPTION,
     MSG_TRANSCRIPTION_FAILED,
     MSG_UNAUTHORIZED,
@@ -36,10 +48,11 @@ from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
 from app.sheets import SheetsError
 from app.telegram_api import confirmation_keyboard
+from app.user_sheets import SheetMissing, SheetNotCreated
 
 logger = logging.getLogger(__name__)
 
-# Comandos aceitos (o sufixo ``@NomeDoBot`` é ignorado).
+# Comandos aceitos no modo dono (o sufixo ``@NomeDoBot`` é ignorado).
 _COMANDOS = frozenset({"/start", "/help"})
 
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
@@ -106,6 +119,27 @@ def _is_command(text: str) -> bool:
     return partes[0].split("@", 1)[0] in _COMANDOS
 
 
+def _comando(text: str) -> str | None:
+    """Comando normalizado (`/nome`, minúsculo, sem `@Bot` nem argumentos).
+
+    Devolve `None` quando o texto não começa com uma barra.
+    """
+    partes = text.strip().split()
+    if not partes or not partes[0].startswith("/"):
+        return None
+    return partes[0].split("@", 1)[0].lower()
+
+
+class _ChatLock:
+    """Lock de um chat e quantas tarefas o estão usando (para limpar o dict ao esvaziar)."""
+
+    __slots__ = ("lock", "usos")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.usos = 0
+
+
 class BotService:
     def __init__(
         self,
@@ -119,6 +153,12 @@ class BotService:
         allowed_user_ids: set[int],
         timezone: str = "America/Sao_Paulo",
         clock: Callable[[], datetime] | None = None,
+        *,
+        sheets: Any = None,
+        recovery: Any = None,
+        connect: Any = None,
+        memory: Any = None,
+        chat_agent: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -130,12 +170,25 @@ class BotService:
         self.allowed_user_ids = set(allowed_user_ids)
         self.timezone = timezone
         self.clock = clock if clock is not None else (lambda: datetime.now(ZoneInfo(timezone)))
+        # Modo multiusuário (T26): planilha por usuário, recuperação e conexão Google.
+        # Com `sheets is None`, o comportamento é o do modo dono (planilha única).
+        self.sheets = sheets
+        self.recovery = recovery
+        self.connect = connect
+        # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
+        self.memory = memory
+        self.chat_agent = chat_agent
         # Ids confirmados com sucesso e o instante da confirmação (toque duplo).
         self._confirmados: dict[str, datetime] = {}
+        # Instante da última limpeza das conversas expiradas (no máximo 1x por hora).
+        self._ultimo_purge: datetime | None = None
+        # Um lock por chat: dois updates do mesmo chat não intercalam memória e respostas.
+        self._chat_locks: dict[int, _ChatLock] = {}
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         """Processa um Update do Telegram. Nunca propaga exceções."""
         try:
+            self._purgar_memoria()
             await self._dispatch(update)
         except Exception:  # noqa: BLE001 - qualquer falha vira log; o bot nunca derruba
             logger.exception("Erro ao processar update")
@@ -155,13 +208,68 @@ class BotService:
             await self.telegram.send_message(chat_id, MSG_UNAUTHORIZED.format(user_id=user_id))
             return
 
+        async with self._serializar_chat(chat_id):
+            await self._processar_mensagem(chat_id, user_id, message)
+
+    @asynccontextmanager
+    async def _serializar_chat(self, chat_id: int) -> AsyncIterator[None]:
+        """Serializa o processamento de mensagens do mesmo chat (texto e voz)."""
+        entrada = self._chat_locks.get(chat_id)
+        if entrada is None:
+            entrada = self._chat_locks[chat_id] = _ChatLock()
+        entrada.usos += 1
+        try:
+            async with entrada.lock:
+                yield
+        finally:
+            entrada.usos -= 1
+            if entrada.usos <= 0 and self._chat_locks.get(chat_id) is entrada:
+                del self._chat_locks[chat_id]
+
+    async def _processar_mensagem(
+        self, chat_id: int, user_id: int, message: dict[str, Any]
+    ) -> None:
+        """Transcreve (se preciso), trata comandos e roteia o texto da mensagem."""
         text = await self._resolve_text(chat_id, message)
         if text is None:
             return
-        if _is_command(text):
+        comando = _comando(text)
+        if comando == "/novo" and self.memory is not None:
+            await self._handle_novo(chat_id)
+            return
+        if self.sheets is not None:
+            if comando is not None:
+                await self._handle_command(chat_id, user_id, comando)
+                return
+        elif _is_command(text):
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message))
+
+    async def _handle_novo(self, chat_id: int) -> None:
+        """`/novo`: esquece a conversa; o próprio comando não entra na memória."""
+        try:
+            self.memory.reset(chat_id)
+        except Exception:  # noqa: BLE001 - a memória é best effort
+            logger.warning("Falha ao apagar a conversa do chat %s", chat_id)
+        await self.telegram.send_message(chat_id, MSG_NOVA_CONVERSA)
+
+    async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
+        """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
+        if comando == "/conectar":
+            url = await self.connect.link(user_id)
+            await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
+        elif comando == "/desconectar":
+            if self.connect.disconnect(user_id):
+                await self.telegram.send_message(chat_id, MSG_DESCONECTADO)
+            else:
+                await self.telegram.send_message(chat_id, MSG_NAO_CONECTADO)
+        elif comando == "/planilha":
+            link = self.connect.sheet_link(user_id)
+            texto = MSG_SUA_PLANILHA.format(url=link) if link else MSG_PRECISA_CONECTAR
+            await self.telegram.send_message(chat_id, texto)
+        else:
+            await self.telegram.send_message(chat_id, MSG_HELP)
 
     async def _resolve_text(self, chat_id: int, message: dict[str, Any]) -> str | None:
         """Devolve o texto da mensagem, transcrevendo voz/áudio quando necessário."""
@@ -196,12 +304,14 @@ class BotService:
     async def _process_text(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
     ) -> None:
-        """Roteia o texto entre escrita, leitura e outro."""
+        """Roteia o texto entre escrita, conversa/leitura e outro (com memória, se houver)."""
+        ctx = self._contexto(chat_id)
+        await self._lembrar(chat_id, "user", text)
         try:
             rota = await self.router.route(text)
         except RouterError:
             logger.exception("Falha ao rotear a mensagem")
-            await self.telegram.send_message(chat_id, MSG_ROUTER_FAILED)
+            await self._responder(chat_id, MSG_ROUTER_FAILED)
             return
         logger.info(
             "Mensagem roteada: intencao=%s origem=%s confianca=%.3f",
@@ -211,10 +321,55 @@ class BotService:
         )
         if rota.intencao is Intencao.ESCRITA:
             await self._handle_escrita(chat_id, user_id, text, recebido_em)
+        elif self.chat_agent is not None:
+            await self._handle_chat(chat_id, user_id, text, recebido_em, ctx)
         elif rota.intencao is Intencao.LEITURA:
-            await self._handle_leitura(chat_id, text, recebido_em)
+            await self._handle_leitura(chat_id, user_id, text, recebido_em)
         else:
-            await self.telegram.send_message(chat_id, MSG_OUTRO)
+            await self._responder(chat_id, MSG_OUTRO)
+
+    async def _responder(self, chat_id: int, texto: str, **kwargs: Any) -> None:
+        """Envia uma resposta de texto e, com memória, a grava como turno do assistente.
+
+        A resposta do agente já chega escapada para o HTML do Telegram; na memória entra o
+        texto cru (antes do `html.escape`). As mensagens fixas não têm entidades e ficam como
+        estão. A memória é best effort: falhas não impedem a resposta.
+        """
+        await self.telegram.send_message(chat_id, texto, **kwargs)
+        if texto.strip():
+            await self._lembrar(chat_id, "assistant", html.unescape(texto))
+
+    async def _lembrar(self, chat_id: int, role: str, texto: str) -> None:
+        """Grava um turno da conversa; qualquer falha da memória só gera aviso."""
+        if self.memory is None:
+            return
+        try:
+            await self.memory.record(chat_id, role, texto)
+        except Exception:  # noqa: BLE001 - a memória não pode derrubar o atendimento
+            logger.warning("Falha ao gravar turno da conversa do chat %s", chat_id)
+
+    def _contexto(self, chat_id: int) -> Context:
+        """Contexto da conversa antes da mensagem atual (vazio sem memória ou em falha)."""
+        if self.memory is None:
+            return Context(summary=None, recent=())
+        try:
+            return self.memory.context(chat_id)
+        except Exception:  # noqa: BLE001 - a memória não pode derrubar o atendimento
+            logger.warning("Falha ao ler a conversa do chat %s", chat_id)
+            return Context(summary=None, recent=())
+
+    def _purgar_memoria(self) -> None:
+        """Limpa as conversas expiradas, no máximo uma vez por hora (pelo `clock`)."""
+        if self.memory is None:
+            return
+        agora = self.clock()
+        if self._ultimo_purge is not None and agora - self._ultimo_purge < timedelta(hours=1):
+            return
+        try:
+            self.memory.store.purge_expired()
+        except Exception:  # noqa: BLE001 - limpeza não pode derrubar o atendimento
+            logger.warning("Falha ao limpar conversas expiradas")
+        self._ultimo_purge = agora
 
     async def _handle_escrita(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
@@ -224,31 +379,101 @@ class BotService:
             resultado = await self.extractor.extract(text, recebido_em)
         except ExtractionError:
             logger.exception("Falha ao extrair o pagamento")
-            await self.telegram.send_message(chat_id, MSG_EXTRACTION_FAILED)
+            await self._responder(chat_id, MSG_EXTRACTION_FAILED)
             return
         if resultado.erro:
-            await self.telegram.send_message(chat_id, MSG_NOT_EXPENSE.format(reason=resultado.erro))
+            await self._responder(chat_id, MSG_NOT_EXPENSE.format(reason=resultado.erro))
             return
         if resultado.pergunta:
-            await self.telegram.send_message(chat_id, resultado.pergunta)
+            await self._responder(chat_id, resultado.pergunta)
             return
         pagamento = resultado.pagamento
         pending_id = self.store.save(chat_id, user_id, pagamento)
-        await self.telegram.send_message(
+        await self._responder(
             chat_id,
             format_confirmacao(pagamento),
             reply_markup=confirmation_keyboard(pending_id),
         )
 
-    async def _handle_leitura(self, chat_id: int, text: str, recebido_em: datetime) -> None:
-        """Responde a uma consulta usando o agente de leitura."""
+    async def _handle_chat(
+        self,
+        chat_id: int,
+        user_id: int,
+        text: str,
+        recebido_em: datetime,
+        ctx: Context,
+    ) -> None:
+        """Responde uma conversa/consulta com o agente conversacional (T32)."""
         try:
-            resposta = await self.read_agent.answer(text, recebido_em)
+            resposta = await self.chat_agent.answer(
+                text, recebido_em, ctx, self._registros_loader(user_id)
+            )
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
+            return
         except ReadError:
             logger.exception("Falha ao consultar a planilha")
-            await self.telegram.send_message(chat_id, MSG_LEITURA_FAILED)
+            await self._responder(chat_id, MSG_LEITURA_FAILED)
             return
-        await self.telegram.send_message(chat_id, resposta)
+        except ChatError:
+            logger.exception("Falha no agente conversacional")
+            await self._responder(chat_id, MSG_CHAT_FALHOU)
+            return
+        await self._responder(chat_id, resposta)
+
+    def _registros_loader(self, user_id: int) -> Callable[[], Awaitable[list[Any]]]:
+        """Carregador dos registros para as ferramentas do agente (lido no máximo 1x)."""
+        if self.sheets is not None:
+            return lambda: self.sheets.registros(user_id)
+        return self._registros_dono
+
+    async def _registros_dono(self) -> list[Any]:
+        """Lê a planilha única (modo dono) fora do event loop.
+
+        Qualquer falha do repositório vira `ReadError`, para o chat responder com a
+        mensagem de consulta indisponível em vez de derrubar o update.
+        """
+        repo = getattr(self.read_agent, "repo", None)
+        if repo is None:
+            raise ReadError("repositório da planilha não configurado")
+        try:
+            return await asyncio.to_thread(repo.registros)
+        except (ReadError, SheetMissing, SheetNotCreated, ReconnectRequired):
+            raise
+        except Exception as exc:  # noqa: BLE001 - falha do repositório vira ReadError
+            raise ReadError("falha ao ler a planilha") from exc
+
+    async def _handle_leitura(
+        self, chat_id: int, user_id: int, text: str, recebido_em: datetime
+    ) -> None:
+        """Responde a uma consulta usando o agente de leitura."""
+        try:
+            resposta = await self._consultar(user_id, text, recebido_em)
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
+            return
+        except ReadError:
+            logger.exception("Falha ao consultar a planilha")
+            await self._responder(chat_id, MSG_LEITURA_FAILED)
+            return
+        await self._responder(chat_id, resposta)
+
+    async def _consultar(self, user_id: int, text: str, recebido_em: datetime) -> str:
+        """Resposta do agente de leitura; no modo multiusuário, com os registros do usuário."""
+        if self.sheets is None:
+            return await self.read_agent.answer(text, recebido_em)
+        registros = await self.sheets.registros(user_id)
+        return await self.read_agent.answer(text, recebido_em, registros=registros)
 
     async def _handle_callback(self, callback: dict[str, Any]) -> None:
         """Trata `confirm:<id>` / `cancel:<id>` de um callback_query autorizado."""
@@ -260,6 +485,12 @@ class BotService:
             )
             return
         data = callback.get("data") or ""
+        if self.recovery is not None and sheet_recovery.handles(data):
+            message = callback.get("message") or {}
+            chat_id = (message.get("chat") or {}).get("id")
+            message_id = message.get("message_id")
+            await self.recovery.handle_callback(callback_id, user_id, chat_id, message_id, data)
+            return
         acao, _, pending_id = data.partition(":")
         if acao not in {"confirm", "cancel"}:
             await self.telegram.answer_callback_query(callback_id)
@@ -299,21 +530,46 @@ class BotService:
         """Grava o pendente confirmado; em falha da planilha, mantém para nova tentativa."""
         pagamento = pendente.expense
         try:
-            await asyncio.to_thread(
-                self.writer.append_pagamento,
-                pagamento,
-                self._user_name(sender),
-                self.clock(),
-                pending_id,
-            )
+            await self._gravar(pendente, sender, pending_id)
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
         except SheetsError:
             logger.exception("Falha ao gravar na planilha")
             await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
             return
         self.store.delete(pending_id)
         self._marcar_confirmado(pending_id)
-        await self.telegram.edit_message_text(chat_id, message_id, format_registrado(pagamento))
+        registrado = format_registrado(pagamento)
+        await self.telegram.edit_message_text(chat_id, message_id, registrado)
+        await self._lembrar(chat_id, "assistant", registrado)
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
+
+    async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:
+        """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono)."""
+        if self.sheets is not None:
+            await self.sheets.append_pagamento(
+                pendente.user_id,
+                pendente.expense,
+                self._user_name(sender),
+                self.clock(),
+                pending_id,
+            )
+            return
+        await asyncio.to_thread(
+            self.writer.append_pagamento,
+            pendente.expense,
+            self._user_name(sender),
+            self.clock(),
+            pending_id,
+        )
 
     def _purgar_confirmados(self, agora: datetime) -> None:
         """Descarta os ids confirmados há mais de ``CONFIRMADOS_TTL``."""

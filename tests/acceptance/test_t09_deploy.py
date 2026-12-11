@@ -33,7 +33,8 @@ def test_dockerignore():
 
 def test_compose():
     content = read("docker-compose.yml")
-    assert "127.0.0.1:8000:8000" in content
+    # T33: a porta publicada no host mudou para 3030 (agents.viniciusvl.com/finance-flow).
+    assert "127.0.0.1:3030:8000" in content
     assert "env_file" in content and ".env" in content
     assert "./data:/app/data" in content
     assert "./secrets:/app/secrets:ro" in content
@@ -43,7 +44,12 @@ def test_compose():
 
 
 def test_nginx_config():
-    confs = [p for p in (ROOT / "deploy" / "nginx").glob("*.conf") if "http-only" not in p.name]
+    # T33 acrescentou finance-flow-zones.conf (só zonas de rate limit, sem server_name).
+    confs = [
+        p
+        for p in (ROOT / "deploy" / "nginx").glob("*.conf")
+        if "http-only" not in p.name and "zones" not in p.name
+    ]
     assert len(confs) == 1, "uma config completa do Nginx em deploy/nginx/"
     content = confs[0].read_text(encoding="utf-8")
     assert "server_name" in content
