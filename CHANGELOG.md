@@ -1,5 +1,27 @@
 # Changelog
 
+## Não lançado (develop)
+
+- **O agente não faz contas** (T34, #105): seis ferramentas novas de cálculo
+  (`comparar_periodos`, `media_por_periodo`, `maiores_gastos`, `contar_gastos`,
+  `participacao_por_categoria`, `evolucao_mensal`) e `total_periodo` com várias categorias.
+  Toda saída vai formatada ("R$ 1.234,56", "+12,5%") com uma frase pronta, e
+  `app/number_guard.py` barra números da resposta que não vieram de uma ferramenta (uma
+  tentativa de correção, depois a resposta usa o texto das próprias ferramentas).
+- Valores exibidos arredondam meio para cima (`ROUND_HALF_UP`); a gravação na planilha não muda.
+- `buscar_gastos`: o termo buscado volta no campo `busca` (o campo `texto` agora é a frase pronta).
+
+## v0.3.0 — 2026-12-11
+
+- **Multiusuário no bot** (T26, #89): `/conectar`, `/desconectar` e `/planilha`; cada pessoa
+  usa a própria planilha no próprio Drive.
+- **Conversa com memória** (T30–T32, #91–#93): memória curta com expiração por inatividade,
+  resumo estruturado do contexto e agente conversacional com ferramentas só de leitura; `/novo`
+  reinicia a conversa.
+- **Deploy em https://agents.viniciusvl.com/finance-flow** (T33, #94): Compose próprio
+  (`127.0.0.1:3030`), confs de Nginx incluídas no servidor do domínio, sem tocar no my-life-hub.
+- Correção: o app não subia em modo multiusuário (`NameError: LoginDeps`, #103).
+
 ## v0.2.2 — 2026-10-21
 
 - Consultas com filtro de categoria e forma de pagamento ("quanto gastei com alimentação
