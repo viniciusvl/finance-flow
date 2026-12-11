@@ -3,10 +3,13 @@
 Spec: specs/tasks/T31-compactacao-contexto.md
 """
 
+import logging
 from dataclasses import dataclass
 from typing import Protocol
 
 from app.conversation import ConversationStore, Summary, Turn
+
+logger = logging.getLogger(__name__)
 
 SUMMARY_PREFIX = "Resumo da conversa até aqui:\n"
 
@@ -63,6 +66,33 @@ class ConversationMemory:
         self.hard_limit = hard_limit
         self.max_context_chars = max_context_chars
 
+    async def record(self, chat_id: int, role: str, text: str) -> None:
+        """Grava uma troca e compacta a conversa quando ela passa de `compact_after` turnos.
+
+        Em sucesso, os turnos antigos (todos menos os `keep_recent` últimos) viram resumo
+        rolante e são apagados. Se o resumo falhar, nada é perdido; apenas quando a conversa
+        passa de `hard_limit` turnos os mais antigos são descartados sem resumo.
+        """
+        self.store.add(chat_id, role, text)
+        turns = self.store.turns(chat_id)
+        if len(turns) <= self.compact_after:
+            return
+
+        corte = len(turns) - self.keep_recent
+        antigos = turns[:corte] if corte > 0 else []
+        if antigos:
+            try:
+                resumo = await self.summarizer.summarize(self.store.summary(chat_id), antigos)
+            except SummarizerError:
+                logger.warning(
+                    "falha ao resumir a conversa do chat %s; compactação adiada", chat_id
+                )
+            else:
+                self.store.compact(chat_id, resumo, upto_id=antigos[-1].id)
+                return
+
+        self._enforce_hard_limit(chat_id)
+
     def context(self, chat_id: int) -> Context:
         """Resumo atual + turnos recentes que caibam no orçamento de caracteres.
 
@@ -89,3 +119,12 @@ class ConversationMemory:
     def reset(self, chat_id: int) -> bool:
         """Apaga a conversa do chat; `True` se havia algo."""
         return self.store.reset(chat_id)
+
+    def _enforce_hard_limit(self, chat_id: int) -> None:
+        """Descarta os turnos mais antigos além de `hard_limit`, preservando o resumo."""
+        turns = self.store.turns(chat_id)
+        excesso = len(turns) - self.hard_limit
+        if excesso <= 0:
+            return
+        resumo = self.store.summary(chat_id) or Summary()
+        self.store.compact(chat_id, resumo, upto_id=turns[excesso - 1].id)
