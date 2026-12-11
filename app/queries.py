@@ -294,7 +294,7 @@ def parcelas_futuras(registros: list[Registro], referencia: date) -> dict[str, T
     return dict(sorted(totais.items()))
 
 
-# --- Cálculos para o agente conversacional (T34) ---------------------------------------------------
+# --- Cálculos para o agente conversacional (T34) ---
 
 _ZERO = Decimal("0")
 _DECIMO = Decimal("0.1")
