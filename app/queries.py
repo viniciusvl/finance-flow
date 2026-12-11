@@ -146,6 +146,7 @@ def _texto(valor: Any, padrao: str = "") -> str:
 
 def format_valor(moeda: str, valor: Decimal) -> str:
     """BRL → "R$ 1.234,56"; USD → "US$ 1.234,56"; EUR → "€ 1.234,56"; outras → "XXX 1.234,56"."""
+    valor = valor.quantize(_CENTAVOS, rounding=ROUND_HALF_UP)
     numero = f"{valor:,.2f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
     return f"{_PREFIXOS_MOEDA.get(moeda, f'{moeda} ')}{numero}"
 
