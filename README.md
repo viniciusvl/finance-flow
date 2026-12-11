@@ -5,22 +5,29 @@ Sheets**: registre pagamentos por texto ou áudio e consulte totais, categorias 
 O modelo da planilha é seu — o agente segue o formato descrito em `config/planilha.yaml`.
 
 ```
-mensagem (texto/áudio) → Telegram → webhook (EC2 + Nginx + HTTPS) → FastAPI
+mensagem (texto/áudio) → Telegram → webhook (Nginx + HTTPS) → FastAPI
    → áudio? Whisper (STT)
    → ROTEADOR (Jev; fallback DeepSeek): escrita | leitura | outro
       ├─ escrita → DeepSeek extrai {valor, moeda, método, parcelas, categoria, ...}
       │            → aplicação calcula as parcelas → [✅ Confirmar] [❌ Cancelar]
       │            → linha nova na planilha, no formato de config/planilha.yaml
-      ├─ leitura → DeepSeek escolhe a consulta → aplicação calcula → resposta
-      └─ outro   → ajuda
+      └─ leitura/conversa → agente conversacional (DeepSeek, function calling)
+                   → memória da conversa (resumo + mensagens recentes, expira por inatividade)
+                   → escolhe ferramentas de cálculo → a aplicação calcula e formata
+                   → verificação: todo número da resposta tem que vir de uma ferramenta
 ```
+
+Em produção: **https://agents.viniciusvl.com/finance-flow** (bot `@china_financas_bot`).
 
 Exemplos: *"comprei um tênis de 600 reais em 3x no crédito"*, *"paguei 80 reais no mercado com
 pix"*, *"quanto gastei esta semana?"*, *"quais parcelas ainda faltam?"*.
 
 ## Princípios
 
-- **O LLM não faz contas:** parcelas, totais e datas padrão são calculados pela aplicação.
+- **O LLM não faz contas:** parcelas, totais, comparações, médias, porcentagens e rankings são
+  calculados pela aplicação (ferramentas da T34). O modelo só escolhe a ferramenta e copia o
+  resultado já formatado; um verificador (`app/number_guard.py`) barra qualquer número da
+  resposta que não tenha vindo de uma ferramenta, da pergunta ou do contexto da conversa.
 - **Escrita determinística:** a gravação na planilha é código (sem agente/MCP), idempotente e
   com proteção contra fórmulas.
 - **Formato da planilha é configuração:** `config/planilha.yaml` alimenta os prompts e o escritor.
@@ -35,19 +42,25 @@ pix"*, *"quanto gastei esta semana?"*, *"quais parcelas ainda faltam?"*.
 - Google: login OAuth 2.0 com PKCE e escopo `drive.file`; Sheets API para criar a planilha
   de cada pessoa; gspread para gravar e ler (service account no modo dono)
 - SQLite para pendentes, usuários e tokens (cifrados com Fernet)
-- Docker Compose + Nginx + Let's Encrypt numa EC2
+- Docker Compose + Nginx + Let's Encrypt no servidor pessoal (Lightsail), sob o subcaminho
+  `/finance-flow` do domínio `agents.viniciusvl.com`
 
 ## Estrutura
 
 | Caminho | Conteúdo |
 |---|---|
 | `app/` | aplicação (um módulo por responsabilidade — ver `specs/000-produto.md`) |
+| `app/chat_agent.py` | agente conversacional e as ferramentas só de leitura (T32, T34) |
+| `app/conversation.py`, `app/memory.py` | memória da conversa e compactação de contexto (T30, T31) |
+| `app/queries.py` | cálculos determinísticos usados pelas ferramentas |
+| `app/number_guard.py` | verificação de que os números da resposta vieram das ferramentas |
 | `config/planilha.yaml` | formato da **sua** planilha (ajuste ao seu modelo) |
 | `specs/` | especificações (produto + uma spec por task) |
 | `tests/acceptance/` | critérios de aceite executáveis das tasks |
 | `tests/unit/` | testes unitários |
 | `evals/` + `tools/run_evals.py` | avaliação do roteador/extrator com frases reais |
 | `tools/agent_loop/` | runner dos agentes executores (opencode + DeepSeek) |
+| `tools/agent_dashboard.py` | painel HTML do andamento dos agentes (`--port 8766`) |
 | `deploy/`, `docs/` | deploy e documentação |
 
 ## Primeiro acesso: conecte sua conta Google
@@ -79,11 +92,28 @@ planilha nem compartilhá-la por e-mail: o bot faz isso no primeiro acesso.
   `/desconectar`. Se o acesso cair, o bot pede `/conectar` de novo e reaproveita a mesma
   planilha.
 
-> **Situação:** já estão prontos o banco de usuários e tokens (T21), o login com Google
-> (T22), as páginas do login e da criação da planilha (T23), o criador da planilha (T24) e a
-> gravação/leitura na planilha de cada pessoa (T25). Falta ligar tudo ao bot: os comandos
-> `/conectar`, `/desconectar` e `/planilha` chegam na T26. Até lá, o bot funciona no
-> **modo dono** descrito abaixo.
+> **Situação:** o modo multiusuário está ligado em produção (T26). Só usuários em
+> `ALLOWED_USER_IDS` são atendidos; quem não está na lista recebe o próprio ID do Telegram
+> como resposta, para o dono autorizar.
+
+## Conversa
+
+Além de registrar gastos, dá para conversar sobre eles: *"quanto gastei a mais que no mês
+passado?"*, *"qual minha média por semana em outubro?"*, *"quanto % foi mercado?"*, *"e só
+no cartão?"*. O agente lembra das mensagens recentes (com um resumo do que veio antes) e
+esquece depois de um tempo sem conversa; `/novo` começa uma conversa do zero.
+
+| Pergunta | Ferramenta |
+|---|---|
+| total de um período, com filtros (inclusive várias categorias juntas) | `total_periodo` |
+| por categoria / por forma de pagamento | `total_por_categoria`, `total_por_metodo` |
+| "a mais / a menos / comparado com" | `comparar_periodos` |
+| "média por dia / semana / mês" | `media_por_periodo` |
+| "maiores gastos" | `maiores_gastos` |
+| "quantos gastos / ticket médio" | `contar_gastos` |
+| "quanto % foi …" | `participacao_por_categoria` |
+| "mês a mês" | `evolucao_mensal` |
+| últimos gastos, busca e parcelas futuras | `ultimos_gastos`, `buscar_gastos`, `parcelas_futuras` |
 
 ## Modo dono: uma planilha única
 

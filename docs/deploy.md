@@ -264,6 +264,14 @@ O `docker-compose.yml` fixa `name: finance-flow` e publica **somente**
 `127.0.0.1:3030:8000`, então containers, rede (`finance-flow_default`) e volume
 não colidem com outros projetos do servidor.
 
+> **Não instale** `deploy/nginx/ai-agent-financas.conf` nem a versão `http-only` neste
+> servidor: elas são do deploy autônomo (seções 1–8) e declaram um `server` próprio. Aqui só
+> entram `finance-flow-zones.conf` e `agents.viniciusvl.com.d/finance-flow.conf`.
+>
+> No servidor pessoal o usuário `ec2-user` não está no grupo `docker`: use `sudo docker
+> compose`. O container roda como uid 1000, então a pasta de dados precisa ser dele:
+> `sudo chown -R 1000:1000 data`.
+
 ### 9.1 Clonar e criar o `.env`
 
 1. Clone o repositório em `/opt/finance-flow` e entre no diretório (a produção
@@ -307,11 +315,15 @@ OAUTH_REDIRECT_URI=https://agents.viniciusvl.com/finance-flow/oauth/callback
 
 ### 9.3 Gerar as chaves de criptografia
 
-Gere uma chave Fernet para cifrar os tokens do Google no banco:
+Gere uma chave Fernet para cifrar os tokens do Google no banco. `tools/` não entra na
+imagem, então gere no próprio servidor com `openssl` (32 bytes em base64 urlsafe é
+exatamente o formato Fernet):
 
 ```bash
-python -m tools.gen_encryption_key
+echo "TOKEN_ENCRYPTION_KEYS=$(openssl rand -base64 32 | tr '+/' '-_')" >> .env
 ```
+
+Ou, numa máquina com o ambiente de desenvolvimento: `python -m tools.gen_encryption_key`.
 
 Cole o valor em `TOKEN_ENCRYPTION_KEYS` no `.env`. Para rotacionar, separe as
 chaves por vírgula: a primeira cifra, as seguintes decifram.
@@ -388,13 +400,14 @@ Com o HTTPS ativo, registre o webhook apontando para o subcaminho. O script lê
 `PUBLIC_BASE_URL` e `TELEGRAM_WEBHOOK_SECRET` do `.env`:
 
 ```bash
-docker compose exec bot python scripts/set_webhook.py
+sudo docker compose exec -T -w /app bot python -m scripts.set_webhook
 ```
 
-Ou, com o ambiente local instalado e o mesmo `.env`:
+Confira com `getWebhookInfo` (o token sai do `.env`, sem aparecer no terminal):
 
 ```bash
-python scripts/set_webhook.py
+t=$(grep ^TELEGRAM_BOT_TOKEN= .env | cut -d= -f2-)
+curl -s "https://api.telegram.org/bot$t/getWebhookInfo"
 ```
 
 A URL registrada é
