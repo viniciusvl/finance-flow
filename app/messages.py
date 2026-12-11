@@ -6,7 +6,9 @@ MSG_HELP = (
     "• <i>gastei 35 reais no almoço, paguei no pix</i>\n"
     "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
-    "Também respondo perguntas como <i>quanto gastei esta semana?</i>"
+    "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
+    "Comandos: /conectar para ligar a sua planilha do Google, /planilha para ver o link "
+    "dela e /desconectar para desligar a sua conta."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -77,3 +79,22 @@ MSG_RECONECTAR = (
 )
 MSG_CALLBACK_PLANILHA_CRIADA = "Planilha criada!"
 MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes."
+
+# --- Comandos do modo multiusuário (T26) ---
+MSG_CONECTAR = (
+    "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
+    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}"
+)
+MSG_DESCONECTADO = (
+    "✅ <b>Conta desconectada.</b>\n\n"
+    "Apaguei os acessos guardados aqui. A sua planilha no Google <b>não</b> foi apagada. "
+    "Quando quiser, envie /conectar para ligar de novo."
+)
+MSG_NAO_CONECTADO = (
+    "🤔 Você ainda não tem uma conta conectada. Envie /conectar para ligar a sua planilha."
+)
+MSG_SUA_PLANILHA = "📄 Esta é a sua planilha de gastos:\n{url}"
+MSG_PRECISA_CONECTAR = (
+    "🔑 Você precisa conectar a sua conta Google para eu gravar e consultar seus gastos. "
+    "Envie /conectar para começar."
+)
