@@ -1,10 +1,14 @@
-# Orquestração do bot na EC2. Ver specs/tasks/T09-deploy.md e docs/deploy.md.
+# Orquestração do bot em agents.viniciusvl.com/finance-flow.
+# Nome do projeto fixo: isola containers, rede e volumes de outros projetos do
+# mesmo servidor. Ver specs/tasks/T33-deploy-agents-subpath.md e docs/deploy.md.
+name: finance-flow
 services:
   bot:
     build: .
     env_file: .env
+    # Única porta publicada, restrita ao loopback: o nginx do domínio faz o proxy.
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:3030:8000"
     volumes:
       # Banco SQLite persistente.
       - ./data:/app/data
@@ -12,6 +16,7 @@ services:
       - ./secrets:/app/secrets:ro
       # Permite editar o formato da planilha sem rebuild.
       - ./config:/app/config:ro
+    mem_limit: 256m
     restart: unless-stopped
     healthcheck:
       # A imagem slim não traz curl; usamos o urllib do próprio Python.
