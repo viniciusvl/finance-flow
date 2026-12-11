@@ -105,7 +105,11 @@ def test_tools_definidas():
     from app.chat_agent import TOOLS
 
     nomes = {t["function"]["name"] for t in TOOLS}
-    assert nomes == {
+    # T34 acrescenta ferramentas de cálculo; todas continuam só de leitura.
+    assert not any(
+        verbo in nome for nome in nomes for verbo in ("registr", "grav", "salv", "apag", "edit")
+    )
+    assert nomes >= {
         "total_periodo",
         "total_por_categoria",
         "total_por_metodo",
@@ -198,9 +202,10 @@ async def test_argumento_invalido_vira_erro_para_o_modelo(call):
 
 
 async def test_resposta_escapada_e_vazia():
-    llm = ScriptLLM([text_step("<b>R$ 10</b> & pronto")])
+    # Sem números: desde a T34, número sem ferramenta é barrado pelo number_guard.
+    llm = ScriptLLM([text_step("<b>pronto</b> & ok")])
     out = await agent(llm).answer("x", NOW, empty_context(), Loader())
-    assert out == "&lt;b&gt;R$ 10&lt;/b&gt; &amp; pronto"
+    assert out == "&lt;b&gt;pronto&lt;/b&gt; &amp; ok"
     out = await agent(ScriptLLM([text_step("")])).answer("x", NOW, empty_context(), Loader())
     assert out == M.MSG_LEITURA_NAO_SUPORTADA
 

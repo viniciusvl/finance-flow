@@ -109,3 +109,7 @@ MSG_NOVA_CONVERSA = (
     "Esqueci o que estávamos falando. Pode mandar sua próxima pergunta ou o gasto que eu "
     "registro para você."
 )
+MSG_CHAT_SEM_CALCULO = (
+    "🤔 Ainda não consigo calcular isso com segurança. Posso consultar totais, médias, "
+    "comparações e listas de gastos — tente perguntar de outro jeito."
+)
