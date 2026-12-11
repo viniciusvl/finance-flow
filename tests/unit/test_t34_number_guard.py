@@ -158,3 +158,42 @@ async def test_correcao_e_um_passo_alem_de_max_steps():
     llm = LLM([tool("total_periodo", P), text("R$ 9,99"), text("Foram R$ 200,00.")])
     out = await ChatAgent(api_key="x", client=llm, max_steps=2).answer("q", NOW, vazio(), loader)
     assert out == "Foram R$ 200,00."
+
+
+@pytest.mark.parametrize(
+    "resposta",
+    [
+        "Em 5 de outubro você gastou R$ 35,00.",
+        "De 1 a 31 de outubro: R$ 35,00.",
+        "Dia 5: R$ 35,00.",
+        "Em 10/2026 foram R$ 35,00.",
+    ],
+)
+def test_datas_pt_br_fundamentadas_por_data_iso_na_fonte(resposta):
+    fonte = '{"inicio": "2026-10-01", "fim": "2026-10-31", "d": "2026-10-05", "texto": "R$ 35,00"}'
+    assert numeros_nao_fundamentados(resposta, [fonte]) == []
+
+
+def test_data_iso_nao_afrouxa_valor_monetario():
+    fonte = "2026-10-05 R$ 35,00"
+    assert numeros_nao_fundamentados("Foram R$ 36,00 e R$ 7,00.", [fonte]) == ["36,00", "7,00"]
+    assert numeros_nao_fundamentados("Dia 6", [fonte]) == ["6"]
+
+
+@pytest.mark.asyncio
+async def test_resposta_com_numero_sem_ferramenta_cai_no_fallback():
+    llm = LLM([text("R$ 10"), text("R$ 10")])
+    out = await ChatAgent(api_key="x", client=llm).answer("q", NOW, vazio(), loader)
+    assert out == M.MSG_CHAT_SEM_CALCULO
+
+
+@pytest.mark.asyncio
+async def test_fallback_nao_escapa_aspas():
+    registros = [Registro(date(2026, 9, 3), D("5"), descricao="Dom's")]
+
+    async def ld():
+        return registros
+
+    llm = LLM([tool("buscar_gastos", {"texto": "dom"}), text("R$ 1,11"), text("R$ 1,11")])
+    out = await ChatAgent(api_key="x", client=llm).answer("q", NOW, vazio(), ld)
+    assert "Dom's" in out and "&#x27;" not in out

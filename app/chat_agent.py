@@ -336,6 +336,8 @@ def _sem_acento(texto: str) -> str:
     return "".join(c for c in decomposto if not unicodedata.combining(c)).casefold()
 
 
+# Regra: nenhum Decimal/float cru vai ao modelo (valores e percentuais saem como strings
+# formatadas); inteiros de dado da planilha (ex.: `parcelas`) são permitidos.
 def _totais_json(totais: dict[str, Any]) -> dict[str, str]:
     """Totais por moeda com os valores já formatados."""
     return {moeda: format_valor(moeda, valor) for moeda, valor in sorted(totais.items())}
@@ -536,7 +538,7 @@ class ChatAgent:
         """Junta os textos prontos das ferramentas; sem nenhum, avisa que não calcula."""
         if not textos:
             return MSG_CHAT_SEM_CALCULO
-        return html.escape("\n".join(textos))
+        return html.escape("\n".join(textos), quote=False)
 
     async def _completar(self, mensagens: list[dict[str, Any]]) -> Any:
         """Chama o LLM com timeout e devolve a mensagem; falhas viram `ChatError`."""
