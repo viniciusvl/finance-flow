@@ -7,7 +7,8 @@ Spec: specs/tasks/T16-bot-flow-v2.md
 import asyncio
 import html
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -129,6 +130,16 @@ def _comando(text: str) -> str | None:
     return partes[0].split("@", 1)[0].lower()
 
 
+class _ChatLock:
+    """Lock de um chat e quantas tarefas o estão usando (para limpar o dict ao esvaziar)."""
+
+    __slots__ = ("lock", "usos")
+
+    def __init__(self) -> None:
+        self.lock = asyncio.Lock()
+        self.usos = 0
+
+
 class BotService:
     def __init__(
         self,
@@ -171,6 +182,8 @@ class BotService:
         self._confirmados: dict[str, datetime] = {}
         # Instante da última limpeza das conversas expiradas (no máximo 1x por hora).
         self._ultimo_purge: datetime | None = None
+        # Um lock por chat: dois updates do mesmo chat não intercalam memória e respostas.
+        self._chat_locks: dict[int, _ChatLock] = {}
 
     async def handle_update(self, update: dict[str, Any]) -> None:
         """Processa um Update do Telegram. Nunca propaga exceções."""
@@ -195,6 +208,28 @@ class BotService:
             await self.telegram.send_message(chat_id, MSG_UNAUTHORIZED.format(user_id=user_id))
             return
 
+        async with self._serializar_chat(chat_id):
+            await self._processar_mensagem(chat_id, user_id, message)
+
+    @asynccontextmanager
+    async def _serializar_chat(self, chat_id: int) -> AsyncIterator[None]:
+        """Serializa o processamento de mensagens do mesmo chat (texto e voz)."""
+        entrada = self._chat_locks.get(chat_id)
+        if entrada is None:
+            entrada = self._chat_locks[chat_id] = _ChatLock()
+        entrada.usos += 1
+        try:
+            async with entrada.lock:
+                yield
+        finally:
+            entrada.usos -= 1
+            if entrada.usos <= 0 and self._chat_locks.get(chat_id) is entrada:
+                del self._chat_locks[chat_id]
+
+    async def _processar_mensagem(
+        self, chat_id: int, user_id: int, message: dict[str, Any]
+    ) -> None:
+        """Transcreve (se preciso), trata comandos e roteia o texto da mensagem."""
         text = await self._resolve_text(chat_id, message)
         if text is None:
             return
@@ -213,7 +248,10 @@ class BotService:
 
     async def _handle_novo(self, chat_id: int) -> None:
         """`/novo`: esquece a conversa; o próprio comando não entra na memória."""
-        self.memory.reset(chat_id)
+        try:
+            self.memory.reset(chat_id)
+        except Exception:  # noqa: BLE001 - a memória é best effort
+            logger.warning("Falha ao apagar a conversa do chat %s", chat_id)
         await self.telegram.send_message(chat_id, MSG_NOVA_CONVERSA)
 
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
@@ -268,8 +306,7 @@ class BotService:
     ) -> None:
         """Roteia o texto entre escrita, conversa/leitura e outro (com memória, se houver)."""
         ctx = self._contexto(chat_id)
-        if self.memory is not None:
-            await self.memory.record(chat_id, "user", text)
+        await self._lembrar(chat_id, "user", text)
         try:
             rota = await self.router.route(text)
         except RouterError:
@@ -292,16 +329,34 @@ class BotService:
             await self._responder(chat_id, MSG_OUTRO)
 
     async def _responder(self, chat_id: int, texto: str, **kwargs: Any) -> None:
-        """Envia uma resposta de texto e, com memória, a grava como turno do assistente."""
+        """Envia uma resposta de texto e, com memória, a grava como turno do assistente.
+
+        A resposta do agente já chega escapada para o HTML do Telegram; na memória entra o
+        texto cru (antes do `html.escape`). As mensagens fixas não têm entidades e ficam como
+        estão. A memória é best effort: falhas não impedem a resposta.
+        """
         await self.telegram.send_message(chat_id, texto, **kwargs)
-        if self.memory is not None and texto.strip():
-            await self.memory.record(chat_id, "assistant", texto)
+        if texto.strip():
+            await self._lembrar(chat_id, "assistant", html.unescape(texto))
+
+    async def _lembrar(self, chat_id: int, role: str, texto: str) -> None:
+        """Grava um turno da conversa; qualquer falha da memória só gera aviso."""
+        if self.memory is None:
+            return
+        try:
+            await self.memory.record(chat_id, role, texto)
+        except Exception:  # noqa: BLE001 - a memória não pode derrubar o atendimento
+            logger.warning("Falha ao gravar turno da conversa do chat %s", chat_id)
 
     def _contexto(self, chat_id: int) -> Context:
-        """Contexto da conversa antes da mensagem atual (vazio sem memória)."""
+        """Contexto da conversa antes da mensagem atual (vazio sem memória ou em falha)."""
         if self.memory is None:
             return Context(summary=None, recent=())
-        return self.memory.context(chat_id)
+        try:
+            return self.memory.context(chat_id)
+        except Exception:  # noqa: BLE001 - a memória não pode derrubar o atendimento
+            logger.warning("Falha ao ler a conversa do chat %s", chat_id)
+            return Context(summary=None, recent=())
 
     def _purgar_memoria(self) -> None:
         """Limpa as conversas expiradas, no máximo uma vez por hora (pelo `clock`)."""
@@ -313,7 +368,7 @@ class BotService:
         try:
             self.memory.store.purge_expired()
         except Exception:  # noqa: BLE001 - limpeza não pode derrubar o atendimento
-            logger.exception("Falha ao limpar conversas expiradas")
+            logger.warning("Falha ao limpar conversas expiradas")
         self._ultimo_purge = agora
 
     async def _handle_escrita(
@@ -378,11 +433,20 @@ class BotService:
         return self._registros_dono
 
     async def _registros_dono(self) -> list[Any]:
-        """Lê a planilha única (modo dono) fora do event loop."""
+        """Lê a planilha única (modo dono) fora do event loop.
+
+        Qualquer falha do repositório vira `ReadError`, para o chat responder com a
+        mensagem de consulta indisponível em vez de derrubar o update.
+        """
         repo = getattr(self.read_agent, "repo", None)
         if repo is None:
             raise ReadError("repositório da planilha não configurado")
-        return await asyncio.to_thread(repo.registros)
+        try:
+            return await asyncio.to_thread(repo.registros)
+        except (ReadError, SheetMissing, SheetNotCreated, ReconnectRequired):
+            raise
+        except Exception as exc:  # noqa: BLE001 - falha do repositório vira ReadError
+            raise ReadError("falha ao ler a planilha") from exc
 
     async def _handle_leitura(
         self, chat_id: int, user_id: int, text: str, recebido_em: datetime
@@ -485,8 +549,7 @@ class BotService:
         self._marcar_confirmado(pending_id)
         registrado = format_registrado(pagamento)
         await self.telegram.edit_message_text(chat_id, message_id, registrado)
-        if self.memory is not None:
-            await self.memory.record(chat_id, "assistant", registrado)
+        await self._lembrar(chat_id, "assistant", registrado)
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
 
     async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:

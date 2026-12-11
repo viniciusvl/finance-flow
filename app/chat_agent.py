@@ -3,6 +3,7 @@
 Spec: specs/tasks/T32-agente-conversacional.md
 """
 
+import asyncio
 import html
 import json
 import logging
@@ -54,6 +55,9 @@ _MODELO_PADRAO = "deepseek-flash"
 _BASE_URL_PADRAO = "https://api.deepseek.com"
 _MAX_STEPS_PADRAO = 4
 _TEMPERATURE = 0.3
+# Tempo máximo de cada chamada ao LLM (segundos) e tentativas extras do cliente HTTP.
+_LLM_TIMEOUT_SECONDS = 30
+_MAX_RETRIES = 1
 
 # Carregador assíncrono dos registros da pessoa (a planilha é lida no máximo uma vez).
 RegistrosLoader = Callable[[], Awaitable[list[Registro]]]
@@ -260,13 +264,22 @@ class ChatAgent:
         timezone: str = "America/Sao_Paulo",
         client: Any | None = None,
         max_steps: int = _MAX_STEPS_PADRAO,
+        timeout: float = _LLM_TIMEOUT_SECONDS,
     ) -> None:
         # `client` permite injetar um fake nos testes; em produção, openai.AsyncOpenAI.
         self.model = model
         self.timezone = timezone
         self.max_steps = max(1, max_steps)
+        self.timeout = timeout
         self.client: Any = (
-            client if client is not None else AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client
+            if client is not None
+            else AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=timeout,
+                max_retries=_MAX_RETRIES,
+            )
         )
 
     async def answer(
@@ -328,15 +341,20 @@ class ChatAgent:
         return MSG_CHAT_FALHOU
 
     async def _completar(self, mensagens: list[dict[str, Any]]) -> Any:
-        """Chama o LLM e devolve a mensagem do assistente; falhas viram `ChatError`."""
+        """Chama o LLM com timeout e devolve a mensagem; falhas viram `ChatError`."""
         try:
-            resposta = await self.client.chat.completions.create(
-                model=self.model,
-                temperature=_TEMPERATURE,
-                tools=TOOLS,
-                tool_choice="auto",
-                messages=mensagens,
+            resposta = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    temperature=_TEMPERATURE,
+                    tools=TOOLS,
+                    tool_choice="auto",
+                    messages=mensagens,
+                ),
+                timeout=self.timeout,
             )
+        except TimeoutError as exc:
+            raise ChatError("tempo esgotado ao consultar o LLM") from exc
         except Exception as exc:  # qualquer falha do cliente vira ChatError
             raise ChatError(f"falha ao consultar o LLM: {exc}") from exc
         try:
@@ -386,7 +404,8 @@ class ChatAgent:
         try:
             return await self._rodar(nome, argumentos, registros, hoje)
         except _ChamadaInvalida as exc:
-            logger.info("ferramenta %s recusada: %s", nome, exc)
+            # Log sem o valor recebido do modelo (pode conter dados do usuário).
+            logger.info("ferramenta %s recusada (%s)", nome, type(exc).__name__)
             return {"erro": str(exc)}
 
     async def _rodar(
