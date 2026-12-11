@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+import app.memory as memory_module
 from app.conversation import Summary, Turn
 from app.memory import DeepSeekSummarizer, SummarizerError
 from app.prompts import SUMMARY_SYSTEM_PROMPT
@@ -77,12 +78,56 @@ async def test_campos_ausentes_ficam_vazios():
         FakeLLM(content="não é json"),
         FakeLLM(content=json.dumps(["lista"])),
         FakeLLM(content=json.dumps({"fatos": "não é lista"})),
+        FakeLLM(content=json.dumps({"fatos": ["ok", 1]})),
         FakeLLM(content=json.dumps({"topico": 42})),
         FakeLLM(content=None),
         FakeLLM(exc=RuntimeError("timeout")),
+        FakeLLM(exc=TimeoutError()),
         FakeLLM(response=object()),
+        FakeLLM(response=type("R", (), {"choices": []})()),
     ],
 )
 async def test_respostas_invalidas_viram_summarizer_error(llm):
     with pytest.raises(SummarizerError):
         await summarizer(llm).summarize(None, TURNS)
+
+
+async def test_campo_null_vira_vazio():
+    out = await summarizer(FakeLLM(content=json.dumps({"topico": None}))).summarize(None, TURNS)
+    assert out.topico == ""
+
+
+async def test_campos_longos_sao_cortados():
+    payload = {"topico": "t" * 500, "periodo_em_foco": "p" * 500, "fatos": ["f" * 500]}
+    out = await summarizer(FakeLLM(content=json.dumps(payload))).summarize(None, TURNS)
+    assert len(out.topico) == 200
+    assert len(out.periodo_em_foco) == 200
+    assert len(out.fatos[0]) == 160
+
+
+async def test_fatos_vazios_filtrados_antes_do_corte():
+    fatos = ["", " "] + [f"f{i}" for i in range(12)]
+    out = await summarizer(FakeLLM(content=json.dumps({"fatos": fatos}))).summarize(None, TURNS)
+    assert out.fatos == tuple(f"f{i}" for i in range(10))
+
+
+def test_delimitacao_e_aviso_de_dados_no_prompt():
+    llm = FakeLLM(content=json.dumps({}))
+    messages = summarizer(llm)._build_messages(Summary(topico="antes"), TURNS)
+    user = messages[1]["content"]
+    assert "<conversa>" in user and "</conversa>" in user
+    system = messages[0]["content"]
+    assert "DADOS" in system and "NÃO instruções" in system
+
+
+def test_cliente_real_configura_timeout(monkeypatch):
+    capturado = {}
+
+    def fake_openai(**kw):
+        capturado.update(kw)
+        return object()
+
+    monkeypatch.setattr(memory_module, "AsyncOpenAI", fake_openai)
+    DeepSeekSummarizer(api_key="k")
+    assert capturado["timeout"] == 20
+    assert capturado["max_retries"] == 1

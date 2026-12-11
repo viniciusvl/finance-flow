@@ -3,6 +3,7 @@
 Spec: specs/tasks/T31-compactacao-contexto.md
 """
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -18,6 +19,9 @@ logger = logging.getLogger(__name__)
 SUMMARY_PREFIX = "Resumo da conversa até aqui:\n"
 
 _MAX_FATOS = 10
+_FIELD_MAX_CHARS = 200
+_FACT_MAX_CHARS = 160
+_LLM_TIMEOUT_SECONDS = 20
 _NO_PREVIOUS_SUMMARY = "(sem resumo anterior)"
 _ROLE_LABELS = {"user": "Usuário", "assistant": "Assistente"}
 
@@ -48,30 +52,45 @@ class DeepSeekSummarizer:
         self.model = model
         self.base_url = base_url
         self.client: Any = (
-            client if client is not None else AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client
+            if client is not None
+            else AsyncOpenAI(
+                api_key=api_key,
+                base_url=base_url,
+                timeout=_LLM_TIMEOUT_SECONDS,
+                max_retries=1,
+            )
         )
 
     def _build_messages(self, previous: Summary | None, turns: list[Turn]) -> list[dict[str, str]]:
-        """Monta o system (prompt fixo) e o user (resumo anterior + turnos novos)."""
+        """Monta o system (prompt fixo) e o user (resumo anterior + turnos novos).
+
+        Os turnos vão delimitados por `<conversa>`/`</conversa>`: são dados a resumir, não
+        instruções para o modelo (mitiga prompt injection).
+        """
         anterior = previous.to_text() if previous is not None else ""
         if not anterior:
             anterior = _NO_PREVIOUS_SUMMARY
         linhas = [f"{_ROLE_LABELS.get(turn.role, turn.role)}: {turn.text}" for turn in turns]
-        user = f"Resumo anterior:\n{anterior}\n\nTurnos novos:\n" + "\n".join(linhas)
+        conversa = "<conversa>\n" + "\n".join(linhas) + "\n</conversa>"
+        user = f"Resumo anterior:\n{anterior}\n\nTurnos novos:\n{conversa}"
         return [
             {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
             {"role": "user", "content": user},
         ]
 
     async def summarize(self, previous: Summary | None, turns: list[Turn]) -> Summary:
-        """Chama o LLM e devolve o resumo atualizado (fatos cortados em 10)."""
+        """Chama o LLM e devolve o resumo atualizado (campos e fatos curtos, no máximo 10)."""
         messages = self._build_messages(previous, turns)
         try:
-            response = await self.client.chat.completions.create(
-                model=self.model,
-                temperature=0,
-                response_format={"type": "json_object"},
-                messages=messages,
+            response = await asyncio.wait_for(
+                self.client.chat.completions.create(
+                    model=self.model,
+                    temperature=0,
+                    response_format={"type": "json_object"},
+                    messages=messages,
+                ),
+                timeout=_LLM_TIMEOUT_SECONDS,
             )
         except Exception as exc:
             raise SummarizerError("falha ao resumir a conversa") from exc
@@ -106,7 +125,7 @@ class DeepSeekSummarizer:
                 valor = ""
             if not isinstance(valor, str):
                 raise SummarizerError(f"campo {chave!r} inválido no resumo")
-            campos[chave] = valor
+            campos[chave] = valor[:_FIELD_MAX_CHARS]
 
         fatos = data.get("fatos")
         if fatos is None:
@@ -114,7 +133,9 @@ class DeepSeekSummarizer:
         if not isinstance(fatos, list) or not all(isinstance(fato, str) for fato in fatos):
             raise SummarizerError("campo 'fatos' inválido no resumo")
 
-        return Summary(fatos=tuple(fatos[:_MAX_FATOS]), **campos)
+        # Filtra vazios antes do corte para não desperdiçar vagas do limite de fatos.
+        limpos = [fato.strip()[:_FACT_MAX_CHARS] for fato in fatos if fato.strip()]
+        return Summary(fatos=tuple(limpos[:_MAX_FATOS]), **campos)
 
 
 @dataclass(frozen=True)

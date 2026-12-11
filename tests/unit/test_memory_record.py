@@ -102,3 +102,12 @@ async def test_falha_nao_loga_texto_da_conversa(store, caplog):
     await falar(memory(store, FakeSummarizer(fail=True)), 5)
     assert "compactação adiada" in caplog.text
     assert "m1" not in caplog.text
+
+
+async def test_falha_nao_loga_texto_sentinela_unico(store, caplog):
+    sentinela = "SENTINELA-7f3c9a"
+    mem = memory(store, FakeSummarizer(fail=True))
+    for i in range(5):
+        await mem.record(CHAT, "user", f"{sentinela}-{i}")
+    assert "compactação adiada" in caplog.text
+    assert sentinela not in caplog.text
