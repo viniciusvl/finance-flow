@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 from openai import AsyncOpenAI
 
 from app.memory import Context
-from app.messages import MSG_CHAT_FALHOU, MSG_LEITURA_NAO_SUPORTADA
+from app.messages import MSG_CHAT_FALHOU, MSG_CHAT_SEM_CALCULO, MSG_LEITURA_NAO_SUPORTADA
+from app.number_guard import numeros_nao_fundamentados
 from app.prompts import CHAT_SYSTEM_PROMPT
 from app.queries import (
     GRANULARIDADES,
@@ -409,6 +410,17 @@ def _grupos_txt(rotulo: str, inicio: date, fim: date, grupos: dict[str, dict[str
     return f"Por {rotulo} {_periodo_txt(inicio, fim)}: {itens}."
 
 
+def _correcao(soltos: list[str]) -> str:
+    """Mensagem de sistema pedindo para refazer a resposta só com números das ferramentas."""
+    return (
+        "Sua resposta tem números que não vieram das ferramentas nem da conversa: "
+        + ", ".join(soltos)
+        + ". Você NUNCA faz contas. Copie os valores exatamente do campo texto das ferramentas "
+        "ou chame a ferramenta certa; se nenhuma entrega o número, diga que ainda não consegue "
+        "calcular isso."
+    )
+
+
 class ChatAgent:
     """Conversa com o usuário e consulta a planilha com ferramentas só de leitura."""
 
@@ -471,11 +483,30 @@ class ChatAgent:
                 cache.append(await registros_loader())
             return cache[0]
 
-        for _ in range(self.max_steps):
+        fontes = [pergunta, *(str(m.get("content") or "") for m in context.as_messages())]
+        textos: list[str] = []  # campos "texto" das ferramentas chamadas no turno
+        limite = self.max_steps
+        corrigiu = False
+        passo = 0
+        while passo < limite:
+            passo += 1
             mensagem = await self._completar(mensagens)
             chamadas = getattr(mensagem, "tool_calls", None)
             if not chamadas:
-                return self._resposta_final(getattr(mensagem, "content", None))
+                conteudo = getattr(mensagem, "content", None)
+                soltos = (
+                    numeros_nao_fundamentados(conteudo, fontes) if isinstance(conteudo, str) else []
+                )
+                if not soltos:
+                    return self._resposta_final(conteudo)
+                logger.warning("chat.numero_nao_fundamentado quantidade=%d", len(soltos))
+                if corrigiu:
+                    return self._fallback(textos)
+                corrigiu = True
+                limite += 1  # passo extra, além de max_steps, para a correção
+                mensagens.append({"role": "assistant", "content": conteudo})
+                mensagens.append({"role": "system", "content": _correcao(soltos)})
+                continue
             mensagens.append(
                 {
                     "role": "assistant",
@@ -485,16 +516,27 @@ class ChatAgent:
             )
             for chamada in chamadas:
                 resultado = await self._executar(chamada, registros, hoje)
+                conteudo_tool = json.dumps(resultado, ensure_ascii=False)
+                fontes.append(conteudo_tool)
+                if isinstance(resultado.get("texto"), str):
+                    textos.append(resultado["texto"])
                 mensagens.append(
                     {
                         "role": "tool",
                         "tool_call_id": getattr(chamada, "id", None),
-                        "content": json.dumps(resultado, ensure_ascii=False),
+                        "content": conteudo_tool,
                     }
                 )
 
-        logger.warning("agente conversacional estourou %d passos", self.max_steps)
-        return MSG_CHAT_FALHOU
+        logger.warning("agente conversacional estourou %d passos", limite)
+        return self._fallback(textos) if corrigiu else MSG_CHAT_FALHOU
+
+    @staticmethod
+    def _fallback(textos: list[str]) -> str:
+        """Junta os textos prontos das ferramentas; sem nenhum, avisa que não calcula."""
+        if not textos:
+            return MSG_CHAT_SEM_CALCULO
+        return html.escape("\n".join(textos))
 
     async def _completar(self, mensagens: list[dict[str, Any]]) -> Any:
         """Chama o LLM com timeout e devolve a mensagem; falhas viram `ChatError`."""
