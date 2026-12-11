@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 from typing import Annotated
+from urllib.parse import urlsplit
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
@@ -98,6 +99,14 @@ class Settings(BaseSettings):
         if not any(valor.strip() for valor in valores.values()):
             return []
         return [nome for nome, valor in valores.items() if not valor.strip()]
+
+    @property
+    def base_path(self) -> str:
+        """Prefixo público do app (path de `public_base_url`), sem barra final.
+
+        `"https://x.com/finance-flow/"` → `"/finance-flow"`; sem path → `""`.
+        """
+        return urlsplit(self.public_base_url).path.rstrip("/")
 
     @property
     def multiusuario_ativo(self) -> bool:

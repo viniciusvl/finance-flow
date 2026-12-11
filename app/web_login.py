@@ -64,6 +64,7 @@ class LoginDeps:
     sessions: SetupSessionStore
     creator: SheetCreatorGateway
     notify: Callable[[int, str], Awaitable[None]]
+    base_path: str = ""
 
 
 def _page(titulo: str, corpo: str, status_code: int) -> HTMLResponse:
@@ -99,10 +100,10 @@ def _link_expirado() -> HTMLResponse:
     )
 
 
-def _form_criar(token: str, rotulo: str) -> str:
+def _form_criar(token: str, rotulo: str, base_path: str = "") -> str:
     """Formulário que consome a sessão `token` e cria a planilha."""
     return (
-        '<form method="post" action="/planilha/criar">'
+        f'<form method="post" action="{base_path}/planilha/criar">'
         f'<input type="hidden" name="s" value="{html.escape(token)}">'
         f'<button type="submit">{html.escape(rotulo)}</button>'
         "</form>"
@@ -199,7 +200,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
 
         if deps.users.get_sheet(info.t_id) is None:
             token = deps.sessions.create(info.t_id)
-            return _redirect(f"/planilha/nova?s={token}", 303)
+            return _redirect(f"{deps.base_path}/planilha/nova?s={token}", 303)
 
         await _avisar(info.t_id, MSG_CONTA_RECONECTADA)
         return _page(
@@ -218,7 +219,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
         return _page(
             "Criar sua planilha",
             "<p>Vamos criar a planilha <b>Controle de gastos</b> no seu Google Drive.</p>"
-            + _form_criar(info.token, "Criar planilha"),
+            + _form_criar(info.token, "Criar planilha", deps.base_path),
             200,
         )
 
@@ -245,7 +246,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Tente de novo",
                 "<p>Não consegui criar a planilha agora.</p>"
-                "<p>Tente novamente em instantes:</p>" + _form_criar(novo, "Tentar de novo"),
+                "<p>Tente novamente em instantes:</p>"
+                + _form_criar(novo, "Tentar de novo", deps.base_path),
                 503,
             )
 

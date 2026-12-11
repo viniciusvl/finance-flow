@@ -261,7 +261,9 @@ def _token_keys(valor: str) -> list[str]:
     return [chave.strip() for chave in valor.split(",") if chave.strip()]
 
 
-def _build_login_deps(partes: _Multiusuario, telegram: TelegramClient) -> LoginDeps:
+def _build_login_deps(
+    partes: _Multiusuario, telegram: TelegramClient, base_path: str = ""
+) -> LoginDeps:
     """Dependências do router de login com as mesmas instâncias usadas pelo bot."""
 
     async def notify(t_id: int, texto: str) -> None:
@@ -274,6 +276,7 @@ def _build_login_deps(partes: _Multiusuario, telegram: TelegramClient) -> LoginD
         sessions=partes.sessions,
         creator=partes.creator,
         notify=notify,
+        base_path=base_path,
     )
 
 
@@ -296,7 +299,7 @@ def create_app(
     login_telegram: TelegramClient | None = None
     if multiusuario is not None and login_deps is None:
         login_telegram = TelegramClient(settings.telegram_bot_token)
-        login_deps = _build_login_deps(multiusuario, login_telegram)
+        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
