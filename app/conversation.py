@@ -6,6 +6,7 @@ inatividade. Esta task entrega apenas o armazenamento.
 Spec: specs/tasks/T30-memoria-conversa.md
 """
 
+import json
 import sqlite3
 import time
 from collections.abc import Callable
@@ -145,7 +146,8 @@ class ConversationStore:
             raise ValueError("texto vazio")
         text = self._truncate(text)
         created_at = self.clock()
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with closing(self._connect()) as conn, conn:
+            self._expire_if_inactive(conn, chat_id, created_at)
             cursor = conn.execute(
                 "INSERT INTO conversation_turns (chat_id, role, text, created_at) "
                 "VALUES (?, ?, ?, ?)",
@@ -161,8 +163,10 @@ class ConversationStore:
         )
 
     def turns(self, chat_id: int) -> list[Turn]:
-        """Turnos do chat em ordem crescente de `id`."""
-        with closing(sqlite3.connect(self.db_path)) as conn:
+        """Turnos do chat em ordem crescente de `id`, após expirar se inativo."""
+        now = self.clock()
+        with closing(self._connect()) as conn, conn:
+            self._expire_if_inactive(conn, chat_id, now)
             rows = conn.execute(
                 "SELECT id, chat_id, role, text, created_at FROM conversation_turns "
                 "WHERE chat_id = ? ORDER BY id",
@@ -170,14 +174,103 @@ class ConversationStore:
             ).fetchall()
         return [Turn(*row) for row in rows]
 
+    def summary(self, chat_id: int) -> Summary | None:
+        """Resumo estruturado do chat, após expirar se inativo."""
+        now = self.clock()
+        with closing(self._connect()) as conn, conn:
+            self._expire_if_inactive(conn, chat_id, now)
+            row = conn.execute(
+                "SELECT data FROM conversation_summaries WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return Summary.from_dict(json.loads(row[0]))
+
+    def compact(self, chat_id: int, summary: Summary, upto_id: int) -> None:
+        """Grava o resumo (substituindo o anterior) e apaga turnos com `id <= upto_id`."""
+        now = self.clock()
+        data = json.dumps(summary.to_dict(), ensure_ascii=False)
+        with closing(self._connect()) as conn, conn:
+            self._expire_if_inactive(conn, chat_id, now)
+            conn.execute(
+                "INSERT INTO conversation_summaries (chat_id, data, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(chat_id) DO UPDATE SET data = excluded.data, "
+                "updated_at = excluded.updated_at",
+                (chat_id, data, now),
+            )
+            conn.execute(
+                "DELETE FROM conversation_turns WHERE chat_id = ? AND id <= ?",
+                (chat_id, upto_id),
+            )
+
     def reset(self, chat_id: int) -> bool:
         """Apaga turnos e resumo do chat; `True` se havia algo."""
-        with closing(sqlite3.connect(self.db_path)) as conn, conn:
+        with closing(self._connect()) as conn, conn:
             turns = conn.execute("DELETE FROM conversation_turns WHERE chat_id = ?", (chat_id,))
             summaries = conn.execute(
                 "DELETE FROM conversation_summaries WHERE chat_id = ?", (chat_id,)
             )
         return turns.rowcount > 0 or summaries.rowcount > 0
+
+    def last_activity(self, chat_id: int) -> float | None:
+        """Maior instante de atividade (turno ou resumo), `None` se não houver nada."""
+        now = self.clock()
+        with closing(self._connect()) as conn, conn:
+            self._expire_if_inactive(conn, chat_id, now)
+            return self._raw_last_activity(conn, chat_id)
+
+    def purge_expired(self) -> int:
+        """Apaga todas as conversas inativas; devolve quantos chats foram apagados."""
+        now = self.clock()
+        with closing(self._connect()) as conn, conn:
+            rows = conn.execute(
+                "SELECT chat_id FROM conversation_turns "
+                "UNION SELECT chat_id FROM conversation_summaries"
+            ).fetchall()
+            expired = [
+                chat_id
+                for (chat_id,) in rows
+                if (last := self._raw_last_activity(conn, chat_id)) is not None
+                and now - last > self.ttl_seconds
+            ]
+            for chat_id in expired:
+                self._delete(conn, chat_id)
+        return len(expired)
+
+    def _connect(self) -> sqlite3.Connection:
+        """Abre uma conexão com o banco da conversa."""
+        return sqlite3.connect(self.db_path)
+
+    def _expire_if_inactive(self, conn: sqlite3.Connection, chat_id: int, now: float) -> bool:
+        """Apaga a conversa inteira se estiver inativa além de `ttl_seconds`."""
+        last = self._raw_last_activity(conn, chat_id)
+        if last is None or now - last <= self.ttl_seconds:
+            return False
+        self._delete(conn, chat_id)
+        return True
+
+    def _raw_last_activity(self, conn: sqlite3.Connection, chat_id: int) -> float | None:
+        """Última atividade sem aplicar expiração."""
+        turns_row = conn.execute(
+            "SELECT MAX(created_at) FROM conversation_turns WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        summary_row = conn.execute(
+            "SELECT updated_at FROM conversation_summaries WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        values = [
+            value
+            for value in (
+                turns_row[0] if turns_row else None,
+                summary_row[0] if summary_row else None,
+            )
+            if value is not None
+        ]
+        return max(values) if values else None
+
+    def _delete(self, conn: sqlite3.Connection, chat_id: int) -> None:
+        """Apaga turnos e resumo do chat na conexão recebida."""
+        conn.execute("DELETE FROM conversation_turns WHERE chat_id = ?", (chat_id,))
+        conn.execute("DELETE FROM conversation_summaries WHERE chat_id = ?", (chat_id,))
 
     def _truncate(self, text: str) -> str:
         """Corta textos longos mantendo o tamanho final em `max_chars`."""
