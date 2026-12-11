@@ -221,24 +221,37 @@ def _agrupar_por(registros: list[Registro], campo: str) -> dict[str, Totais]:
     return grupos
 
 
+def _filtrar(
+    registros: list[Registro],
+    inicio: date,
+    fim: date,
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> list[Registro]:
+    """Registros do período (inclusivo) que passam nos filtros opcionais."""
+    filtrados = _no_periodo(registros, inicio, fim)
+    if categoria is not None:
+        categorias = {categoria} if isinstance(categoria, str) else set(categoria)
+        filtrados = [reg for reg in filtrados if reg.categoria in categorias]
+    if metodo_pagamento is not None:
+        filtrados = [reg for reg in filtrados if reg.metodo_pagamento == metodo_pagamento]
+    return filtrados
+
+
 def total_periodo(
     registros: list[Registro],
     inicio: date,
     fim: date,
-    categoria: str | None = None,
+    categoria: str | list[str] | None = None,
     metodo_pagamento: str | None = None,
 ) -> Totais:
     """Total gasto no período (inclusivo), por moeda, com filtros opcionais.
 
-    `categoria` e `metodo_pagamento`, quando informados, restringem os registros
-    considerados; sem filtros o resultado é o total de todo o período.
+    `categoria` (uma categoria ou uma lista delas, somadas) e `metodo_pagamento`, quando
+    informados, restringem os registros considerados; sem filtros o resultado é o total de
+    todo o período.
     """
-    filtrados = _no_periodo(registros, inicio, fim)
-    if categoria is not None:
-        filtrados = [reg for reg in filtrados if reg.categoria == categoria]
-    if metodo_pagamento is not None:
-        filtrados = [reg for reg in filtrados if reg.metodo_pagamento == metodo_pagamento]
-    return _somar_por_moeda(filtrados)
+    return _somar_por_moeda(_filtrar(registros, inicio, fim, categoria, metodo_pagamento))
 
 
 def total_por_categoria(registros: list[Registro], inicio: date, fim: date) -> dict[str, Totais]:
@@ -279,6 +292,189 @@ def parcelas_futuras(registros: list[Registro], referencia: date) -> dict[str, T
             por_moeda = totais.setdefault(chave, {})
             por_moeda[reg.moeda] = por_moeda.get(reg.moeda, Decimal("0")) + valor
     return dict(sorted(totais.items()))
+
+
+# --- Cálculos para o agente conversacional (T34) ---------------------------------------------------
+
+_ZERO = Decimal("0")
+_DECIMO = Decimal("0.1")
+_CEM = Decimal("100")
+GRANULARIDADES = ("dia", "semana", "mes")
+
+
+@dataclass(frozen=True)
+class ComparacaoMoeda:
+    """Comparação de uma moeda entre o período de referência (a) e o comparado (b)."""
+
+    total_a: Decimal
+    total_b: Decimal
+    diferenca: Decimal  # total_b - total_a
+    variacao_percentual: Decimal | None  # None quando total_a == 0
+
+
+def _variacao(total_a: Decimal, total_b: Decimal) -> Decimal | None:
+    """Variação percentual de `a` para `b`, em 1 casa (ROUND_HALF_UP); None sem base."""
+    if total_a == 0:
+        return None
+    return ((total_b - total_a) / total_a * _CEM).quantize(_DECIMO, rounding=ROUND_HALF_UP)
+
+
+def comparar_periodos(
+    registros: list[Registro],
+    periodo_a: tuple[date, date],
+    periodo_b: tuple[date, date],
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> dict[str, ComparacaoMoeda]:
+    """Compara o total por moeda de dois períodos; `a` é a referência e `b` o comparado."""
+    totais_a = total_periodo(registros, *periodo_a, categoria, metodo_pagamento)
+    totais_b = total_periodo(registros, *periodo_b, categoria, metodo_pagamento)
+    resultado: dict[str, ComparacaoMoeda] = {}
+    for moeda in sorted(set(totais_a) | set(totais_b)):
+        total_a = totais_a.get(moeda, _ZERO)
+        total_b = totais_b.get(moeda, _ZERO)
+        resultado[moeda] = ComparacaoMoeda(
+            total_a=total_a,
+            total_b=total_b,
+            diferenca=total_b - total_a,
+            variacao_percentual=_variacao(total_a, total_b),
+        )
+    return resultado
+
+
+def _meses_tocados(inicio: date, fim: date) -> int:
+    """Quantidade de meses de calendário que o intervalo toca."""
+    return (fim.year * 12 + fim.month) - (inicio.year * 12 + inicio.month) + 1
+
+
+def media_por_periodo(
+    registros: list[Registro],
+    inicio: date,
+    fim: date,
+    granularidade: str,
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> dict[str, Decimal]:
+    """Média por dia, semana ou mês (baldes vazios contam), por moeda, com 2 casas."""
+    if granularidade not in GRANULARIDADES:
+        raise ValueError(f"granularidade inválida: {granularidade!r}")
+    if fim < inicio:
+        raise ValueError("fim anterior ao início")
+    dias = (fim - inicio).days + 1
+    baldes = {"dia": dias, "semana": math.ceil(dias / 7), "mes": _meses_tocados(inicio, fim)}
+    quantidade = Decimal(baldes[granularidade])
+    totais = total_periodo(registros, inicio, fim, categoria, metodo_pagamento)
+    return {
+        moeda: (total / quantidade).quantize(_CENTAVOS, rounding=ROUND_HALF_UP)
+        for moeda, total in totais.items()
+    }
+
+
+def maiores_gastos(
+    registros: list[Registro],
+    inicio: date,
+    fim: date,
+    n: int,
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> list[Registro]:
+    """Os `n` maiores gastos do período; empate de valor → data mais recente primeiro."""
+    filtrados = _filtrar(registros, inicio, fim, categoria, metodo_pagamento)
+    ordenados = sorted(filtrados, key=lambda reg: (reg.valor_compra, reg.data), reverse=True)
+    return ordenados[: max(n, 0)]
+
+
+def contar_gastos(
+    registros: list[Registro],
+    inicio: date,
+    fim: date,
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> tuple[int, dict[str, Decimal]]:
+    """Quantidade de gastos e ticket médio por moeda (2 casas)."""
+    filtrados = _filtrar(registros, inicio, fim, categoria, metodo_pagamento)
+    contagem: dict[str, int] = {}
+    for reg in filtrados:
+        contagem[reg.moeda] = contagem.get(reg.moeda, 0) + 1
+    totais = _somar_por_moeda(filtrados)
+    ticket = {
+        moeda: (total / contagem[moeda]).quantize(_CENTAVOS, rounding=ROUND_HALF_UP)
+        for moeda, total in totais.items()
+    }
+    return len(filtrados), ticket
+
+
+def participacao_por_categoria(
+    registros: list[Registro], inicio: date, fim: date
+) -> dict[str, list[tuple[str, Decimal, Decimal]]]:
+    """Por moeda, `(categoria, total, percentual)` em ordem decrescente de total.
+
+    Os percentuais têm 1 casa e são arredondados individualmente (podem não somar 100).
+    """
+    por_moeda: dict[str, dict[str, Decimal]] = {}
+    for reg in _no_periodo(registros, inicio, fim):
+        categorias = por_moeda.setdefault(reg.moeda, {})
+        categorias[reg.categoria] = categorias.get(reg.categoria, _ZERO) + reg.valor_compra
+    resultado: dict[str, list[tuple[str, Decimal, Decimal]]] = {}
+    for moeda in sorted(por_moeda):
+        categorias = por_moeda[moeda]
+        soma = sum(categorias.values(), _ZERO)
+        ordenadas = sorted(categorias.items(), key=lambda par: (-par[1], par[0]))
+        resultado[moeda] = [
+            (categoria, total, (total / soma * _CEM).quantize(_DECIMO, rounding=ROUND_HALF_UP))
+            for categoria, total in ordenadas
+        ]
+    return resultado
+
+
+def evolucao_mensal(
+    registros: list[Registro],
+    inicio: date,
+    fim: date,
+    categoria: str | list[str] | None = None,
+    metodo_pagamento: str | None = None,
+) -> list[dict[str, Any]]:
+    """Total por mês de calendário do intervalo (inclusive meses sem gastos).
+
+    Cada item: `{"mes": "AAAA-MM", "totais": {moeda: Decimal}, "variacao_percentual":
+    {moeda: Decimal | None}}`. A variação é relativa ao mês anterior da lista (None no primeiro
+    mês ou sem base). Só entram os gastos dentro de `inicio..fim`.
+    """
+    if fim < inicio:
+        raise ValueError("fim anterior ao início")
+    filtrados = _filtrar(registros, inicio, fim, categoria, metodo_pagamento)
+    por_mes: dict[str, Totais] = {}
+    for reg in filtrados:
+        totais = por_mes.setdefault(f"{reg.data.year:04d}-{reg.data.month:02d}", {})
+        totais[reg.moeda] = totais.get(reg.moeda, _ZERO) + reg.valor_compra
+    moedas = sorted({moeda for totais in por_mes.values() for moeda in totais})
+    indice, ultimo = inicio.year * 12 + inicio.month - 1, fim.year * 12 + fim.month - 1
+    resultado: list[dict[str, Any]] = []
+    anterior: dict[str, Decimal] | None = None
+    while indice <= ultimo:
+        ano, mes = divmod(indice, 12)
+        chave = f"{ano:04d}-{mes + 1:02d}"
+        totais = {moeda: por_mes.get(chave, {}).get(moeda, _ZERO) for moeda in moedas}
+        variacao = {
+            moeda: None if anterior is None else _variacao(anterior[moeda], totais[moeda])
+            for moeda in moedas
+        }
+        resultado.append({"mes": chave, "totais": totais, "variacao_percentual": variacao})
+        anterior = totais
+        indice += 1
+    return resultado
+
+
+def format_percentual(valor: Decimal | None, com_sinal: bool = True) -> str:
+    """12.5 → "+12,5%"; -3 → "-3,0%"; 0 → "0,0%"; None → "sem base de comparação"."""
+    if valor is None:
+        return "sem base de comparação"
+    arredondado = valor.quantize(_DECIMO, rounding=ROUND_HALF_UP)
+    if arredondado == 0:
+        return "0,0%"
+    sinal = "-" if arredondado < 0 else ("+" if com_sinal else "")
+    numero = f"{abs(arredondado):,.1f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+    return f"{sinal}{numero}%"
 
 
 class GastosRepository:
