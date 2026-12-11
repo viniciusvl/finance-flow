@@ -55,6 +55,13 @@ class Settings(BaseSettings):
     pending_ttl_seconds: int = 86400
     log_level: str = "INFO"
 
+    # Agente conversacional (T32)
+    memory_ttl_seconds: int = 21600
+    memory_keep_recent: int = 6
+    memory_compact_after: int = 12
+    memory_max_context_chars: int = 6000
+    chat_enabled: bool = True
+
     @field_validator("allowed_user_ids", mode="before")
     @classmethod
     def _split_ids(cls, value: object) -> object:

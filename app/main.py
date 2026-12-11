@@ -64,6 +64,38 @@ def build_service(settings: Settings, multiusuario: _Multiusuario | None = None)
     return _build_service_dono(settings)
 
 
+def _build_chat_parts(settings: Settings) -> tuple[Any, Any]:
+    """Memória da conversa e agente conversacional (T32), se `chat_enabled`."""
+    if not settings.chat_enabled:
+        return None, None
+
+    from app.chat_agent import ChatAgent
+    from app.conversation import ConversationStore
+    from app.memory import ConversationMemory, DeepSeekSummarizer
+
+    store = ConversationStore(settings.db_path, ttl_seconds=settings.memory_ttl_seconds)
+    store.init()
+    summarizer = DeepSeekSummarizer(
+        api_key=settings.deepseek_api_key,
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+    )
+    memory = ConversationMemory(
+        store,
+        summarizer,
+        keep_recent=settings.memory_keep_recent,
+        compact_after=settings.memory_compact_after,
+        max_context_chars=settings.memory_max_context_chars,
+    )
+    chat_agent = ChatAgent(
+        api_key=settings.deepseek_api_key,
+        model=settings.deepseek_model,
+        base_url=settings.deepseek_base_url,
+        timezone=settings.timezone,
+    )
+    return memory, chat_agent
+
+
 def _build_service_dono(settings: Settings) -> UpdateHandler:
     """Monta o BotService na planilha única de service account. Ver spec T08."""
     from app.bot import BotService
@@ -90,6 +122,7 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
     )
     store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
     store.init()
+    memory, chat_agent = _build_chat_parts(settings)
     return BotService(
         telegram,
         transcriber,
@@ -100,6 +133,8 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
         writer,
         allowed_user_ids=set(settings.allowed_user_ids),
         timezone=settings.timezone,
+        memory=memory,
+        chat_agent=chat_agent,
     )
 
 
@@ -129,6 +164,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     connect = ConnectService(
         partes.states, partes.users, partes.user_sheets, settings.public_base_url
     )
+    memory, chat_agent = _build_chat_parts(settings)
     return BotService(
         telegram,
         transcriber,
@@ -142,6 +178,8 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         sheets=partes.user_sheets,
         recovery=recovery,
         connect=connect,
+        memory=memory,
+        chat_agent=chat_agent,
     )
 
 
