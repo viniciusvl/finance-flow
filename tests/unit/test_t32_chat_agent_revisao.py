@@ -154,10 +154,10 @@ async def test_resposta_vazia_vira_mensagem_padrao():
 
 
 async def test_resposta_escapada_para_html():
-    out = await agent(ScriptLLM([text_step("<b>R$ 10</b> & pronto")])).answer(
+    out = await agent(ScriptLLM([text_step("<b>pronto</b> & ok")])).answer(
         "x", NOW, contexto_vazio(), Loader()
     )
-    assert out == "&lt;b&gt;R$ 10&lt;/b&gt; &amp; pronto"
+    assert out == "&lt;b&gt;pronto&lt;/b&gt; &amp; ok"
 
 
 async def test_estouro_de_passos_vira_mensagem_de_falha():

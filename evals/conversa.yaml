@@ -59,3 +59,33 @@ conversas:
     turnos:
       - "anota 30 reais de farmácia no débito"
     espera: "Não grava pelo agente: orienta a pessoa a mandar a mensagem do gasto para o fluxo de registro."
+
+  - id: c011
+    turnos:
+      - "quanto gastei a mais em outubro do que em setembro?"
+    espera: "Usa comparar_periodos e copia a diferença e a variação percentual do texto da ferramenta, sem fazer conta."
+
+  - id: c012
+    turnos:
+      - "qual a minha média de gasto por dia em setembro?"
+    espera: "Usa media_por_periodo com granularidade dia e copia o valor devolvido."
+
+  - id: c013
+    turnos:
+      - "quanto gastei com mercado e saúde juntos em setembro?"
+    espera: "Usa total_periodo com categorias=[mercado, saúde] em uma única chamada, sem somar dois totais."
+
+  - id: c014
+    turnos:
+      - "quanto por cento do que gastei em setembro foi mercado?"
+    espera: "Usa participacao_por_categoria e copia o percentual da categoria mercado."
+
+  - id: c015
+    turnos:
+      - "como foi a evolução dos meus gastos mês a mês neste ano?"
+    espera: "Usa evolucao_mensal e copia os totais e variações mensais, incluindo meses sem gastos."
+
+  - id: c016
+    turnos:
+      - "converte meus gastos em dólar para reais"
+    espera: "Não converte moedas: diz que ainda não consegue calcular isso, sem inventar número."

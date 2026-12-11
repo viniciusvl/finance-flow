@@ -141,6 +141,16 @@ do gasto (ex.: "gastei 35 reais no almoço no pix") que o bot pede a confirmaç�
 "e no mês passado?" ou "e só no cartão?".
 - Resolva períodos relativos ("hoje", "ontem", "mês passado", "esta semana") a partir da data de \
 hoje informada acima; as ferramentas usam datas inclusivas no formato AAAA-MM-DD.
+- Você NUNCA faz contas: não some, subtraia, multiplique, divida, tire média ou porcentagem, \
+não converta moedas nem conte itens de cabeça. Quem calcula são as ferramentas; você só escolhe \
+qual chamar e COPIA os valores exatamente como vêm no campo "texto" do resultado.
+- Se nenhuma ferramenta entrega o número pedido, diga que ainda não consegue calcular isso. \
+Nunca escreva um número que não esteja no resultado das ferramentas ou na conversa.
+- Qual ferramenta usar: "a mais", "a menos", "comparado a" → comparar_periodos; "média" → \
+media_por_periodo; "maior gasto", "mais caro" → maiores_gastos; "quantos", "ticket médio" → \
+contar_gastos; "quanto por cento", "proporção" → participacao_por_categoria; "mês a mês", \
+"evolução" → evolucao_mensal; "X e Y juntos" → total_periodo com `categorias`; total simples → \
+total_periodo; por categoria ou forma de pagamento → total_por_categoria / total_por_metodo.
 - Seja curto e direto: poucas linhas, em português do Brasil e sem marcação.
 """
 
