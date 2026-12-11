@@ -12,21 +12,28 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from app import sheet_recovery
 from app.extractor import ExtractionError
+from app.google_credentials import ReconnectRequired
 from app.messages import (
     MSG_CALLBACK_CANCELLED,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
+    MSG_CONECTAR,
+    MSG_DESCONECTADO,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
     MSG_HELP,
     MSG_LEITURA_FAILED,
+    MSG_NAO_CONECTADO,
     MSG_NOT_EXPENSE,
     MSG_NOT_OWNER,
     MSG_OUTRO,
+    MSG_PRECISA_CONECTAR,
     MSG_ROUTER_FAILED,
     MSG_SAVE_FAILED,
     MSG_SAVED_HEADER,
+    MSG_SUA_PLANILHA,
     MSG_TRANSCRIPTION,
     MSG_TRANSCRIPTION_FAILED,
     MSG_UNAUTHORIZED,
@@ -36,10 +43,11 @@ from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
 from app.sheets import SheetsError
 from app.telegram_api import confirmation_keyboard
+from app.user_sheets import SheetMissing, SheetNotCreated
 
 logger = logging.getLogger(__name__)
 
-# Comandos aceitos (o sufixo ``@NomeDoBot`` é ignorado).
+# Comandos aceitos no modo dono (o sufixo ``@NomeDoBot`` é ignorado).
 _COMANDOS = frozenset({"/start", "/help"})
 
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
@@ -106,6 +114,17 @@ def _is_command(text: str) -> bool:
     return partes[0].split("@", 1)[0] in _COMANDOS
 
 
+def _comando(text: str) -> str | None:
+    """Comando normalizado (`/nome`, minúsculo, sem `@Bot` nem argumentos).
+
+    Devolve `None` quando o texto não começa com uma barra.
+    """
+    partes = text.strip().split()
+    if not partes or not partes[0].startswith("/"):
+        return None
+    return partes[0].split("@", 1)[0].lower()
+
+
 class BotService:
     def __init__(
         self,
@@ -119,6 +138,10 @@ class BotService:
         allowed_user_ids: set[int],
         timezone: str = "America/Sao_Paulo",
         clock: Callable[[], datetime] | None = None,
+        *,
+        sheets: Any = None,
+        recovery: Any = None,
+        connect: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -130,6 +153,11 @@ class BotService:
         self.allowed_user_ids = set(allowed_user_ids)
         self.timezone = timezone
         self.clock = clock if clock is not None else (lambda: datetime.now(ZoneInfo(timezone)))
+        # Modo multiusuário (T26): planilha por usuário, recuperação e conexão Google.
+        # Com `sheets is None`, o comportamento é o do modo dono (planilha única).
+        self.sheets = sheets
+        self.recovery = recovery
+        self.connect = connect
         # Ids confirmados com sucesso e o instante da confirmação (toque duplo).
         self._confirmados: dict[str, datetime] = {}
 
@@ -158,10 +186,32 @@ class BotService:
         text = await self._resolve_text(chat_id, message)
         if text is None:
             return
-        if _is_command(text):
+        if self.sheets is not None:
+            comando = _comando(text)
+            if comando is not None:
+                await self._handle_command(chat_id, user_id, comando)
+                return
+        elif _is_command(text):
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message))
+
+    async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
+        """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
+        if comando == "/conectar":
+            url = await self.connect.link(user_id)
+            await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
+        elif comando == "/desconectar":
+            if self.connect.disconnect(user_id):
+                await self.telegram.send_message(chat_id, MSG_DESCONECTADO)
+            else:
+                await self.telegram.send_message(chat_id, MSG_NAO_CONECTADO)
+        elif comando == "/planilha":
+            link = self.connect.sheet_link(user_id)
+            texto = MSG_SUA_PLANILHA.format(url=link) if link else MSG_PRECISA_CONECTAR
+            await self.telegram.send_message(chat_id, texto)
+        else:
+            await self.telegram.send_message(chat_id, MSG_HELP)
 
     async def _resolve_text(self, chat_id: int, message: dict[str, Any]) -> str | None:
         """Devolve o texto da mensagem, transcrevendo voz/áudio quando necessário."""
@@ -212,7 +262,7 @@ class BotService:
         if rota.intencao is Intencao.ESCRITA:
             await self._handle_escrita(chat_id, user_id, text, recebido_em)
         elif rota.intencao is Intencao.LEITURA:
-            await self._handle_leitura(chat_id, text, recebido_em)
+            await self._handle_leitura(chat_id, user_id, text, recebido_em)
         else:
             await self.telegram.send_message(chat_id, MSG_OUTRO)
 
@@ -240,15 +290,32 @@ class BotService:
             reply_markup=confirmation_keyboard(pending_id),
         )
 
-    async def _handle_leitura(self, chat_id: int, text: str, recebido_em: datetime) -> None:
+    async def _handle_leitura(
+        self, chat_id: int, user_id: int, text: str, recebido_em: datetime
+    ) -> None:
         """Responde a uma consulta usando o agente de leitura."""
         try:
-            resposta = await self.read_agent.answer(text, recebido_em)
+            resposta = await self._consultar(user_id, text, recebido_em)
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
+            return
         except ReadError:
             logger.exception("Falha ao consultar a planilha")
             await self.telegram.send_message(chat_id, MSG_LEITURA_FAILED)
             return
         await self.telegram.send_message(chat_id, resposta)
+
+    async def _consultar(self, user_id: int, text: str, recebido_em: datetime) -> str:
+        """Resposta do agente de leitura; no modo multiusuário, com os registros do usuário."""
+        if self.sheets is None:
+            return await self.read_agent.answer(text, recebido_em)
+        registros = await self.sheets.registros(user_id)
+        return await self.read_agent.answer(text, recebido_em, registros=registros)
 
     async def _handle_callback(self, callback: dict[str, Any]) -> None:
         """Trata `confirm:<id>` / `cancel:<id>` de um callback_query autorizado."""
@@ -260,6 +327,12 @@ class BotService:
             )
             return
         data = callback.get("data") or ""
+        if self.recovery is not None and sheet_recovery.handles(data):
+            message = callback.get("message") or {}
+            chat_id = (message.get("chat") or {}).get("id")
+            message_id = message.get("message_id")
+            await self.recovery.handle_callback(callback_id, user_id, chat_id, message_id, data)
+            return
         acao, _, pending_id = data.partition(":")
         if acao not in {"confirm", "cancel"}:
             await self.telegram.answer_callback_query(callback_id)
@@ -299,13 +372,17 @@ class BotService:
         """Grava o pendente confirmado; em falha da planilha, mantém para nova tentativa."""
         pagamento = pendente.expense
         try:
-            await asyncio.to_thread(
-                self.writer.append_pagamento,
-                pagamento,
-                self._user_name(sender),
-                self.clock(),
-                pending_id,
-            )
+            await self._gravar(pendente, sender, pending_id)
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
         except SheetsError:
             logger.exception("Falha ao gravar na planilha")
             await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
@@ -314,6 +391,25 @@ class BotService:
         self._marcar_confirmado(pending_id)
         await self.telegram.edit_message_text(chat_id, message_id, format_registrado(pagamento))
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
+
+    async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:
+        """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono)."""
+        if self.sheets is not None:
+            await self.sheets.append_pagamento(
+                pendente.user_id,
+                pendente.expense,
+                self._user_name(sender),
+                self.clock(),
+                pending_id,
+            )
+            return
+        await asyncio.to_thread(
+            self.writer.append_pagamento,
+            pendente.expense,
+            self._user_name(sender),
+            self.clock(),
+            pending_id,
+        )
 
     def _purgar_confirmados(self, agora: datetime) -> None:
         """Descarta os ids confirmados há mais de ``CONFIRMADOS_TTL``."""

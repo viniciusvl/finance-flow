@@ -214,7 +214,7 @@ class ReadAgent:
     def __init__(
         self,
         api_key: str,
-        repo: GastosRepository,
+        repo: GastosRepository | None,
         model: str = "deepseek-flash",
         base_url: str = "https://api.deepseek.com",
         timezone: str = "America/Sao_Paulo",
@@ -264,8 +264,16 @@ class ReadAgent:
 
         return nome, argumentos
 
-    async def answer(self, pergunta: str, agora: datetime) -> str:
-        """Passos 1–5: escolhe a consulta via LLM, executa sobre a planilha e formata."""
+    async def answer(
+        self,
+        pergunta: str,
+        agora: datetime,
+        registros: list[Any] | None = None,
+    ) -> str:
+        """Passos 1–5: escolhe a consulta via LLM, executa sobre a planilha e formata.
+
+        Com `registros` (lista de `Registro`) usa essa lista; sem ela, lê do `repo`.
+        """
         hoje = agora.astimezone(ZoneInfo(self.timezone)).date()
         dia_semana = _DIAS_SEMANA[hoje.weekday()]
         mensagens = [
@@ -295,7 +303,7 @@ class ReadAgent:
             logger.warning("consulta de leitura não suportada: %s", exc)
             return MSG_LEITURA_NAO_SUPORTADA
 
-        registros = self._carregar_registros()
+        registros = self._carregar_registros() if registros is None else registros
         logger.debug("ferramenta escolhida: %s (%s)", nome, argumentos)
         return self._responder(nome, argumentos, registros, hoje)
 
