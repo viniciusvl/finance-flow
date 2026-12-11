@@ -17,7 +17,7 @@ mensagem (texto/áudio) → Telegram → webhook (Nginx + HTTPS) → FastAPI
                    → verificação: todo número da resposta tem que vir de uma ferramenta
 ```
 
-Em produção: **https://agents.viniciusvl.com/finance-flow** (bot `@china_financas_bot`).
+Em produção: **https://agents.viniciusvl.com/finance-flow**.
 
 Exemplos: *"comprei um tênis de 600 reais em 3x no crédito"*, *"paguei 80 reais no mercado com
 pix"*, *"quanto gastei esta semana?"*, *"quais parcelas ainda faltam?"*.
