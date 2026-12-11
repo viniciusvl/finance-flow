@@ -98,3 +98,9 @@ MSG_PRECISA_CONECTAR = (
     "🔑 Você precisa conectar a sua conta Google para eu gravar e consultar seus gastos. "
     "Envie /conectar para começar."
 )
+
+# --- Agente conversacional (T32) ---
+MSG_CHAT_FALHOU = (
+    "😕 Não consegui responder isso agora. Tente de novo em instantes ou mande o gasto que eu "
+    "registro para você."
+)
