@@ -100,10 +100,7 @@ MSG_PRECISA_CONECTAR = (
 )
 
 # --- Agente conversacional (T32) ---
-MSG_CHAT_FALHOU = (
-    "😕 Não consegui responder isso agora. Tente de novo em instantes ou mande o gasto que eu "
-    "registro para você."
-)
+MSG_CHAT_FALHOU = "🛠️ Atualmente, o sistema está em manutenção! Volte daqui a pouco."
 MSG_NOVA_CONVERSA = (
     "🆕 <b>Conversa nova!</b>\n\n"
     "Esqueci o que estávamos falando. Pode mandar sua próxima pergunta ou o gasto que eu "
