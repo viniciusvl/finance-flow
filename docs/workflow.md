@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Orquestrador/revisor | Claude (Claude Code) | specs, testes de aceite, issues, dispara loops, revisa PRs, pede correções, faz merges e releases, documenta | não implementa código das tasks |
 | Executor | agente `executor` do opencode com `deepseek/deepseek-flash` | implementa uma subtarefa por sessão, valida, commita, atualiza status | não muda specs/testes de aceite, não faz merge |
+| Executor (reserva) | subagente do Claude Code numa worktree própria | mesmo contrato do executor: spec, aceite, `allowed_paths`, commits, PR | usado quando o DeepSeek está indisponível (ex.: sem saldo na API); não muda testes de aceite |
 | Runner | `tools/agent_loop/runner.py` | abre sessões novas, reverte fora de escopo, valida aceite, comenta, abre PR | — |
 
 ## Gitflow
