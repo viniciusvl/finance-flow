@@ -294,6 +294,10 @@ def create_app(
     if not settings.telegram_webhook_secret:
         raise ValueError("telegram_webhook_secret não configurado")
     logging.basicConfig(level=settings.log_level)
+    # httpx/httpcore logam a URL de cada request em INFO, e a URL da API do Telegram
+    # contém o token do bot: só avisos e erros dessas libs vão para o log.
+    for nome in ("httpx", "httpcore"):
+        logging.getLogger(nome).setLevel(logging.WARNING)
 
     # No modo dono as rotas de login não existem (404).
     multiusuario = _build_multiusuario(settings) if settings.multiusuario_ativo else None
