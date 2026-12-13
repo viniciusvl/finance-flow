@@ -29,6 +29,18 @@ def confirmation_keyboard(pending_id: str) -> dict[str, Any]:
     }
 
 
+def proximo_ano_keyboard(pending_id: str, ano: int) -> dict[str, Any]:
+    """Teclado para aprovar a criação da planilha do ano seguinte (T39)."""
+    return {
+        "inline_keyboard": [
+            [
+                {"text": f"🗓️ Criar planilha de {ano}", "callback_data": f"prox:{pending_id}"},
+                {"text": "Agora não", "callback_data": f"cancel:{pending_id}"},
+            ]
+        ]
+    }
+
+
 class TelegramClient:
     def __init__(
         self,

@@ -11,9 +11,11 @@ Spec: specs/tasks/T36-planilha-existente-modelo-anual.md
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from calendar import monthrange
+from collections import defaultdict
 from collections.abc import Callable
 from datetime import date, datetime
 from decimal import Decimal
@@ -144,6 +146,49 @@ def adicionar_meses(data_base: date, meses: int) -> date:
     return date(ano, mes, dia)
 
 
+class ParcelasOutroAno(Exception):
+    """A compra tem parcelas em outro ano (a planilha conectada é de um ano só)."""
+
+    def __init__(self, ano_atual: int, parcelas_por_ano: dict[int, list[tuple[date, Decimal]]]):
+        self.ano_atual = ano_atual
+        self.parcelas_por_ano = parcelas_por_ano
+        self.parcelas_atuais = parcelas_por_ano.get(ano_atual, [])
+        self.parcelas_futuras = [
+            parcela
+            for ano, parcelas in parcelas_por_ano.items()
+            if ano != ano_atual
+            for parcela in parcelas
+        ]
+        self.anos_futuros = sorted(a for a in parcelas_por_ano if a > ano_atual)
+        super().__init__(f"compra com {len(self.parcelas_futuras)} parcela(s) fora de {ano_atual}")
+
+    @property
+    def ano_futuro(self) -> int | None:
+        """Primeiro ano com parcelas fora da planilha atual (normalmente o seguinte)."""
+        return self.anos_futuros[0] if self.anos_futuros else None
+
+
+# Ano no título da planilha ("2026 - Minhas finanças 2026"): o último ano citado.
+_ANO_RE = re.compile(r"\b(20\d{2})\b")
+
+
+def ano_da_planilha(spreadsheet: Any) -> int | None:
+    """Ano do modelo anual a partir do título da planilha (ou `None` se não houver)."""
+    titulo = getattr(spreadsheet, "title", "") or ""
+    anos = _ANO_RE.findall(str(titulo))
+    return int(anos[-1]) if anos else None
+
+
+def dividir_parcelas(pagamento: Any) -> dict[int, list[tuple[date, Decimal]]]:
+    """Parcelas do pagamento agrupadas por ano: ``{2026: [(data, valor)], 2027: [...]}``."""
+    valores = calcular_parcelas(pagamento.valor_compra, pagamento.quant_parcelas)
+    por_ano: dict[int, list[tuple[date, Decimal]]] = defaultdict(list)
+    for indice, valor in enumerate(valores):
+        data_parcela = adicionar_meses(pagamento.data, indice)
+        por_ano[data_parcela.year].append((data_parcela, valor))
+    return dict(por_ano)
+
+
 def _aba_do_mes(mes: int) -> str:
     try:
         return ABAS[mes]
@@ -194,26 +239,49 @@ class TemplateAnualWriter:
     ``app.payment.calcular_parcelas`` — o LLM nunca calcula valores.
     """
 
-    def __init__(self, spreadsheet: Any, cartao: str = CARTAO_PADRAO) -> None:
+    def __init__(
+        self, spreadsheet: Any, cartao: str = CARTAO_PADRAO, ano: int | None = None
+    ) -> None:
         self.spreadsheet = spreadsheet
         self.cartao = cartao
+        self.ano = ano if ano is not None else ano_da_planilha(spreadsheet)
         # Um lock por instância: dois callbacks do mesmo chat não intercalam linhas.
         self._lock = threading.Lock()
 
     def append_pagamento(
         self, pagamento: Any, usuario: str, registrado_em: datetime, id_gasto: str
     ) -> bool:
-        """Grava o pagamento (uma linha por parcela); ``False`` se já estava gravado."""
-        parcelas = calcular_parcelas(pagamento.valor_compra, pagamento.quant_parcelas)
+        """Grava o pagamento (uma linha por parcela); ``False`` se já estava gravado.
+
+        Compra com parcela em outro ano levanta ``ParcelasOutroAno`` sem gravar nada: o
+        bot pede aprovação para criar a planilha do ano seguinte (T39).
+        """
+        por_ano = dividir_parcelas(pagamento)
+        if self.ano is not None and any(ano != self.ano for ano in por_ano):
+            raise ParcelasOutroAno(self.ano, por_ano)
+        parcelas = [
+            (adicionar_meses(pagamento.data, indice), valor)
+            for indice, valor in enumerate(
+                calcular_parcelas(pagamento.valor_compra, pagamento.quant_parcelas)
+            )
+        ]
+        return self.append_parcelas(pagamento, parcelas, pagamento.quant_parcelas)
+
+    def append_parcelas(
+        self,
+        pagamento: Any,
+        parcelas: list[tuple[date, Decimal]],
+        total_parcelas: int,
+    ) -> bool:
+        """Grava as parcelas informadas (todas do ano desta planilha), sem duplicar."""
         categoria = CATEGORIA_LABEL[pagamento.categoria]
         metodo = _metodo_label(pagamento, self.cartao)
 
         with self._lock:
-            if self._ja_gravado(pagamento, categoria, metodo, parcelas[0]):
+            if self._ja_gravado(pagamento, categoria, metodo, parcelas[0][1], parcelas[0][0]):
                 return False
 
-            for indice, valor in enumerate(parcelas):
-                data_parcela = adicionar_meses(pagamento.data, indice)
+            for data_parcela, valor in parcelas:
                 worksheet = self._aba(data_parcela)
                 linha = self._proxima_linha_livre(worksheet)
                 if linha is None:
@@ -226,7 +294,7 @@ class TemplateAnualWriter:
                     pagamento,
                     data_parcela,
                     valor,
-                    len(parcelas),
+                    total_parcelas,
                     categoria,
                     metodo,
                 )
@@ -267,16 +335,21 @@ class TemplateAnualWriter:
         return None
 
     def _ja_gravado(
-        self, pagamento: Any, categoria: str, metodo: str, primeira_parcela: Decimal
+        self,
+        pagamento: Any,
+        categoria: str,
+        metodo: str,
+        primeira_parcela: Decimal,
+        data_primeira: date,
     ) -> bool:
-        """True quando a 1ª parcela (mês da compra) já está na planilha.
+        """True quando a 1ª parcela já está na planilha.
 
         O modelo anual não tem coluna de ID; a checagem é pela combinação de data,
         descrição, valor, categoria, pagamento e parcelas — suficiente para o duplo clique.
         """
-        worksheet = self._aba(pagamento.data)
+        worksheet = self._aba(data_primeira)
         esperado = (
-            pagamento.data,
+            data_primeira,
             pagamento.descricao.strip().lower(),
             primeira_parcela,
             _normalize_key(categoria),

@@ -20,6 +20,7 @@ from app.template_anual import (
     LAYOUT_DESCONHECIDO,
     TemplateAnualRepository,
     TemplateAnualWriter,
+    ano_da_planilha,
     detectar_layout,
 )
 from app.users import UserRepository
@@ -59,6 +60,7 @@ class _Entry:
     writer: Any
     gastos: Any
     layout: str
+    ano: int | None = None
 
 
 def _api_error_status(exc: gspread.exceptions.APIError) -> int | None:
@@ -129,6 +131,22 @@ class UserSheets:
         """Registros da planilha do usuário, com o cache curto do repositório."""
         return await self._run_sheet_operation(t_id, self.gastos, "registros")
 
+    async def ano(self, t_id: int) -> int | None:
+        """Ano do modelo anual conectado (ou `None` no modelo antigo)."""
+        return (await self._entry(t_id)).ano
+
+    async def append_parcelas(
+        self,
+        t_id: int,
+        pagamento: Any,
+        parcelas: list[Any],
+        total_parcelas: int,
+    ) -> bool:
+        """Grava as parcelas de um ano na planilha atual (modelo anual)."""
+        return await self._run_sheet_operation(
+            t_id, self.writer, "append_parcelas", pagamento, parcelas, total_parcelas
+        )
+
     async def _run_sheet_operation(self, t_id: int, obter: Any, metodo: str, *args: Any) -> Any:
         """Executa `metodo` do objeto da planilha numa thread, traduzindo ausência."""
         try:
@@ -184,12 +202,14 @@ class UserSheets:
             raise SheetMissing("falha ao reconhecer a planilha do usuário") from exc
 
         if layout == LAYOUT_ANUAL:
+            ano = await asyncio.to_thread(ano_da_planilha, spreadsheet)
             return _Entry(
                 token=token,
                 sheet_id=sheet_id,
-                writer=TemplateAnualWriter(spreadsheet),
+                writer=TemplateAnualWriter(spreadsheet, ano=ano),
                 gastos=TemplateAnualRepository(spreadsheet),
                 layout=layout,
+                ano=ano,
             )
         if layout == LAYOUT_DESCONHECIDO:
             self._cache.pop(t_id, None)

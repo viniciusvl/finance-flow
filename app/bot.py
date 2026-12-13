@@ -21,6 +21,7 @@ from app.google_credentials import ReconnectRequired
 from app.memory import Context
 from app.messages import (
     MSG_CALLBACK_CANCELLED,
+    MSG_CALLBACK_CRIANDO,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
     MSG_CHAT_FALHOU,
@@ -28,6 +29,7 @@ from app.messages import (
     MSG_CORRECAO_CANCELADA,
     MSG_CORRECAO_FALHOU,
     MSG_CORRECAO_NAO_ENTENDI,
+    MSG_CRIAR_PLANILHA_ANO,
     MSG_CRIAR_PLANILHA_FALHA,
     MSG_DESCONECTADO,
     MSG_ESCOLHER_PLANILHA,
@@ -42,6 +44,11 @@ from app.messages import (
     MSG_ONBOARDING,
     MSG_ONBOARDING_SEM_PLANILHA,
     MSG_OUTRO,
+    MSG_PARCELAS_OUTRO_ANO,
+    MSG_PARCELAS_OUTRO_ANO_GRAVADAS,
+    MSG_PLANILHA_ANO_EXISTENTE,
+    MSG_PLANILHA_ANO_FALHA,
+    MSG_PLANILHA_ANO_JA_EXISTE,
     MSG_PLANILHA_CRIADA,
     MSG_PLANILHA_FORMATO,
     MSG_PRECISA_CONECTAR,
@@ -60,7 +67,8 @@ from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
 from app.sheet_creator import sheet_url
 from app.sheets import SheetsError
-from app.telegram_api import confirmation_keyboard
+from app.telegram_api import confirmation_keyboard, proximo_ano_keyboard
+from app.template_anual import ParcelasOutroAno, dividir_parcelas
 from app.user_sheets import LayoutNaoSuportado, SheetMissing, SheetNotCreated
 
 logger = logging.getLogger(__name__)
@@ -209,6 +217,7 @@ class BotService:
         users: Any = None,
         creator: Any = None,
         picker: Any = None,
+        cloner: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -230,6 +239,7 @@ class BotService:
         self.users = users
         self.creator = creator
         self.picker = picker
+        self.cloner = cloner
         # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
         self.memory = memory
         self.chat_agent = chat_agent
@@ -412,6 +422,11 @@ class BotService:
         """Confirma o pendente quando a pessoa responde "sim"/"pode salvar" (T38)."""
         try:
             await self._gravar(pendente, sender, pendente.id)
+        except ParcelasOutroAno as exc:
+            await self._pedir_aprovacao_ano(
+                chat_id, None, pendente.id, exc.ano_atual, exc.ano_futuro
+            )
+            return
         except LayoutNaoSuportado:
             logger.exception("Planilha do usuário em formato não suportado")
             await self._responder(chat_id, MSG_PLANILHA_FORMATO)
@@ -466,10 +481,12 @@ class BotService:
         await self.telegram.send_message(chat_id, texto)
 
     async def _criar_planilha(self, chat_id: int, user_id: int) -> None:
-        """`/criar_planilha`: cria a planilha da pessoa (idempotente) e manda o link."""
+        """`/criar_planilha`: cria a planilha (ou a do ano seguinte, no modelo anual)."""
         aviso = await self._aviso_onboarding(user_id)
         if aviso is not None and aviso != MSG_ONBOARDING_SEM_PLANILHA:
             await self.telegram.send_message(chat_id, aviso)
+            return
+        if await self._criar_planilha_do_ano(chat_id, user_id):
             return
         if self.creator is None:
             await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
@@ -487,6 +504,31 @@ class BotService:
         link = sheet_url(sheet_id)
         texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
         await self.telegram.send_message(chat_id, texto.format(url=link))
+
+    async def _criar_planilha_do_ano(self, chat_id: int, user_id: int) -> bool:
+        """No modelo anual, `/criar_planilha` cria a cópia do ano seguinte (T39)."""
+        if self.sheets is None or self.cloner is None:
+            return False
+        try:
+            ano = await self.sheets.ano(user_id)
+        except (SheetNotCreated, SheetMissing, LayoutNaoSuportado, ReconnectRequired):
+            return False
+        except Exception:  # noqa: BLE001 - segue o fluxo antigo
+            logger.exception("Falha ao identificar o ano da planilha")
+            return False
+        if ano is None:
+            return False
+        try:
+            sheet_id, url = await self.cloner.garantir_para_ano(user_id, ano + 1)
+        except Exception:  # noqa: BLE001 - falha do Google vira aviso
+            logger.exception("Falha ao criar a planilha do ano seguinte")
+            await self.telegram.send_message(chat_id, MSG_PLANILHA_ANO_FALHA.format(ano=ano + 1))
+            return True
+        texto = MSG_CRIAR_PLANILHA_ANO if url else MSG_PLANILHA_ANO_JA_EXISTE
+        await self.telegram.send_message(
+            chat_id, texto.format(ano=ano + 1, url=url or sheet_url(sheet_id))
+        )
+        return True
 
     async def _usar_planilha(self, chat_id: int, user_id: int, trocar: bool = False) -> None:
         """`/usar_planilha` e `/trocar_planilha`: link do Picker para escolher a planilha."""
@@ -731,7 +773,7 @@ class BotService:
             await self.recovery.handle_callback(callback_id, user_id, chat_id, message_id, data)
             return
         acao, _, pending_id = data.partition(":")
-        if acao not in {"confirm", "cancel"}:
+        if acao not in {"confirm", "cancel", "prox"}:
             await self.telegram.answer_callback_query(callback_id)
             return
         message = callback.get("message") or {}
@@ -747,6 +789,9 @@ class BotService:
             return
         if pendente.user_id != user_id:
             await self.telegram.answer_callback_query(callback_id, MSG_NOT_OWNER)
+            return
+        if acao == "prox":
+            await self._aprovar_ano(callback_id, chat_id, message_id, pending_id, pendente)
             return
         if acao == "cancel":
             self.store.delete(pending_id)
@@ -770,6 +815,14 @@ class BotService:
         pagamento = pendente.expense
         try:
             await self._gravar(pendente, sender, pending_id)
+        except ParcelasOutroAno as exc:
+            await self._pedir_aprovacao_ano(
+                chat_id, message_id, pending_id, exc.ano_atual, exc.ano_futuro
+            )
+            await self.telegram.answer_callback_query(
+                callback_id, f"Confirme a planilha de {exc.ano_futuro}"
+            )
+            return
         except SheetMissing:
             logger.exception("Planilha do usuário não existe mais")
             await self.recovery.avisar(chat_id)
@@ -790,6 +843,96 @@ class BotService:
         await self.telegram.edit_message_text(chat_id, message_id, registrado)
         await self._lembrar(chat_id, "assistant", registrado)
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
+
+    async def _pedir_aprovacao_ano(
+        self,
+        chat_id: int,
+        message_id: Any,
+        pending_id: str,
+        ano_atual: int,
+        ano_futuro: int | None,
+    ) -> None:
+        """Explica a virada de ano e pede aprovação para criar a planilha seguinte (T39)."""
+        if ano_futuro is None:
+            return
+        texto = MSG_PARCELAS_OUTRO_ANO.format(ano=ano_futuro, ano_atual=ano_atual)
+        teclado = proximo_ano_keyboard(pending_id, ano_futuro)
+        if message_id is not None:
+            await self.telegram.edit_message_text(chat_id, message_id, texto, reply_markup=teclado)
+            return
+        await self.telegram.send_message(chat_id, texto, reply_markup=teclado)
+
+    async def _aprovar_ano(
+        self, callback_id: str, chat_id: int, message_id: Any, pending_id: str, pendente: Any
+    ) -> None:
+        """Cria/usa a planilha do ano seguinte e grava as parcelas em cada arquivo."""
+        pagamento = pendente.expense
+        por_ano = dividir_parcelas(pagamento)
+        if self.sheets is None or self.cloner is None or self.users is None:
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
+        try:
+            ano_atual = await self.sheets.ano(pendente.user_id)
+        except Exception:  # noqa: BLE001 - planilha indisponível
+            logger.exception("Falha ao identificar o ano da planilha")
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
+        if ano_atual is None:
+            await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
+            return
+
+        futuros = {ano: parcelas for ano, parcelas in por_ano.items() if ano != ano_atual}
+        ano_futuro = min(futuros) if futuros else ano_atual
+        await self.telegram.answer_callback_query(
+            callback_id, MSG_CALLBACK_CRIANDO.format(ano=ano_futuro)
+        )
+        try:
+            atuais = por_ano.get(ano_atual, [])
+            if atuais:
+                await self.sheets.append_parcelas(
+                    pendente.user_id, pagamento, atuais, pagamento.quant_parcelas
+                )
+            criadas: dict[int, str] = {}
+            existentes: dict[int, str] = {}
+            for ano in sorted(futuros):
+                sheet_id, url_nova = await self.cloner.garantir_para_ano(pendente.user_id, ano)
+                await self.cloner.gravar_parcelas(
+                    pendente.user_id,
+                    sheet_id,
+                    ano,
+                    pagamento,
+                    futuros[ano],
+                    pagamento.quant_parcelas,
+                )
+                if url_nova is not None:
+                    criadas[ano] = url_nova
+                else:
+                    existentes[ano] = sheet_url(sheet_id)
+        except Exception:  # noqa: BLE001 - mantém o pendente para nova tentativa
+            logger.exception("Falha ao gravar as parcelas de outro ano")
+            texto = MSG_PLANILHA_ANO_FALHA.format(ano=ano_futuro)
+            await self.telegram.send_message(chat_id, texto)
+            return
+
+        self.store.delete(pending_id)
+        self._marcar_confirmado(pending_id)
+        atual_id = self.users.get_sheet(pendente.user_id)
+        texto = format_registrado(pagamento)
+        if criadas:
+            ano = min(criadas)
+            texto += "\n\n" + MSG_PARCELAS_OUTRO_ANO_GRAVADAS.format(
+                ano_atual=ano_atual,
+                url_atual=sheet_url(atual_id) if atual_id else "",
+                ano=ano,
+                url_ano=criadas[ano],
+            )
+        elif existentes:
+            ano = min(existentes)
+            texto += "\n\n" + MSG_PLANILHA_ANO_EXISTENTE.format(
+                ano=ano, url=existentes[ano], ano_atual=ano_atual
+            )
+        await self.telegram.edit_message_text(chat_id, message_id, texto)
+        await self._lembrar(chat_id, "assistant", texto)
 
     async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:
         """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono)."""
