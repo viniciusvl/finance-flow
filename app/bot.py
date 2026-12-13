@@ -38,6 +38,7 @@ from app.messages import (
     MSG_ONBOARDING_SEM_PLANILHA,
     MSG_OUTRO,
     MSG_PLANILHA_CRIADA,
+    MSG_PLANILHA_FORMATO,
     MSG_PRECISA_CONECTAR,
     MSG_RECONECTAR,
     MSG_ROUTER_FAILED,
@@ -54,7 +55,7 @@ from app.router import Intencao, RouterError
 from app.sheet_creator import sheet_url
 from app.sheets import SheetsError
 from app.telegram_api import confirmation_keyboard
-from app.user_sheets import SheetMissing, SheetNotCreated
+from app.user_sheets import LayoutNaoSuportado, SheetMissing, SheetNotCreated
 
 logger = logging.getLogger(__name__)
 
@@ -483,6 +484,10 @@ class BotService:
             resposta = await self.chat_agent.answer(
                 text, recebido_em, ctx, self._registros_loader(user_id)
             )
+        except LayoutNaoSuportado:
+            logger.exception("Planilha do usuário em formato não suportado")
+            await self._responder(chat_id, MSG_PLANILHA_FORMATO)
+            return
         except SheetMissing:
             logger.exception("Planilha do usuário não existe mais")
             await self.recovery.avisar(chat_id)
@@ -529,6 +534,10 @@ class BotService:
         """Responde a uma consulta usando o agente de leitura."""
         try:
             resposta = await self._consultar(user_id, text, recebido_em)
+        except LayoutNaoSuportado:
+            logger.exception("Planilha do usuário em formato não suportado")
+            await self._responder(chat_id, MSG_PLANILHA_FORMATO)
+            return
         except SheetMissing:
             logger.exception("Planilha do usuário não existe mais")
             await self.recovery.avisar(chat_id)

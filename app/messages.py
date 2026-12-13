@@ -128,3 +128,8 @@ MSG_ONBOARDING_SEM_PLANILHA = (
 MSG_CRIAR_PLANILHA_FALHA = (
     "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes com /criar_planilha."
 )
+MSG_PLANILHA_FORMATO = (
+    "⚠️ Conectei a sua planilha, mas não reconheci o formato dela.\n\n"
+    "Ela precisa ser o modelo anual (abas Jan…Dez) ou o modelo antigo (aba Gastos). "
+    "Envie /usar_planilha para escolher outra."
+)
