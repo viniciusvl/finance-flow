@@ -38,10 +38,14 @@ class Settings(BaseSettings):
     sheet_schema_path: str = "config/planilha.yaml"
 
     # Google Sheets (modo multiusuário)
-    # Login com Google (OAuth) — vazio = modo multiusuário desligado
+    # Login com Google (OAuth) – vazio = modo multiusuário desligado
     google_oauth_client_id: str = ""
     google_oauth_client_secret: str = ""
     oauth_redirect_uri: str = ""
+    # Google Picker (conectar planilha existente): API key pública do projeto no Google Cloud
+    # e, opcionalmente, o número do projeto (AppId do Picker).
+    google_api_key: str = ""
+    google_project_number: str = ""
     # Chaves Fernet separadas por vírgula (a primeira cifra, todas decifram).
     # Vazio = modo multiusuário desligado.
     token_encryption_keys: str = ""

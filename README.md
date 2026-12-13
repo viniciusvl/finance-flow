@@ -79,6 +79,9 @@ planilha nem compartilhá-la por e-mail: o bot faz isso no primeiro acesso.
 5. O bot avisa no Telegram que deu certo, com o link da planilha. A partir daí é só mandar os
    gastos por texto ou áudio.
 
+**Já tem uma planilha?** Envie **`/usar_planilha`** e escolha a planilha no Google Drive pelo
+Picker. Ela precisa ser o modelo anual (abas `Jan`…`Dez`) ou o modelo antigo (aba `Gastos`).
+
 ```
 /google → botão "Conectar com Google" → login e permissão (drive.file)
    → tela "Criar sua planilha agora?" → [Criar planilha] (ou /criar_planilha no Telegram)

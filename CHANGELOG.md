@@ -2,6 +2,10 @@
 
 ## Não lançado (develop)
 
+- **Conectar planilha existente** (T37): `/usar_planilha` envia o Google Picker; escolha a
+  planilha no Drive e o bot valida/usa. Requer `GOOGLE_API_KEY` no servidor.
+- **Modelo anual de planilha** (T36): abas `Jan`…`Dez`, gastos fixos e variáveis; compras
+  parceladas viram uma linha por mês (a conta é feita pela aplicação).
 - **Onboarding e menu de comandos** (T35): quem ainda não conectou o Google ou não tem
   planilha recebe uma mensagem padrão (com `/google` e `/criar_planilha`) **antes** de o gasto
   ser processado — nada de confirmação de um registro que não teria onde ser gravado.

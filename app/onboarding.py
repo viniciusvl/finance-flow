@@ -21,6 +21,8 @@ COMANDOS_MULTIUSUARIO: tuple[Comando, ...] = (
     Comando("start", "Começar e ver como funciona"),
     Comando("google", "Conectar a sua conta Google"),
     Comando("criar_planilha", "Criar a sua planilha de gastos"),
+    Comando("usar_planilha", "Usar uma planilha que já tenho"),
+    Comando("trocar_planilha", "Trocar de planilha"),
     Comando("planilha", "Ver o link da sua planilha"),
     Comando("desconectar", "Desconectar a sua conta Google"),
     Comando("novo", "Começar uma conversa nova"),

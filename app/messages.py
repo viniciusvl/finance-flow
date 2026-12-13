@@ -8,8 +8,9 @@ MSG_HELP = (
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
     "Comandos: /google (ou /conectar) para ligar a sua planilha do Google, /criar_planilha "
-    "para criar a planilha, /planilha para ver o link dela, /desconectar para desligar a sua "
-    "conta e /novo para começar uma conversa nova."
+    "para criar a planilha, /usar_planilha ou /trocar_planilha para escolher uma que você já "
+    "tem, /planilha para ver o link dela, /desconectar para desligar a sua conta e /novo para "
+    "começar uma conversa nova."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -132,4 +133,22 @@ MSG_PLANILHA_FORMATO = (
     "⚠️ Conectei a sua planilha, mas não reconheci o formato dela.\n\n"
     "Ela precisa ser o modelo anual (abas Jan…Dez) ou o modelo antigo (aba Gastos). "
     "Envie /usar_planilha para escolher outra."
+)
+
+# --- Conectar uma planilha existente (T37) ---
+MSG_ESCOLHER_PLANILHA = (
+    "📄 <b>Vamos usar uma planilha que você já tem.</b>\n\n"
+    "Abra o link abaixo e escolha a planilha no seu Google Drive:\n{url}"
+)
+MSG_TROCAR_PLANILHA = (
+    "🔄 <b>Vamos trocar a sua planilha.</b>\n\n"
+    "Abra o link abaixo e escolha a nova planilha (outro arquivo ou a do ano novo):\n{url}"
+)
+MSG_PLANILHA_CONECTADA = (
+    "✅ <b>Planilha conectada!</b>\n{url}\n\n"
+    "Agora já pode me mandar seus gastos por texto ou áudio."
+)
+MSG_PLANILHA_INVALIDA = (
+    "⚠️ Não consegui usar essa planilha. Ela precisa ser o modelo anual (abas Jan…Dez) "
+    "ou o modelo antigo (aba Gastos). Tente escolher outra."
 )

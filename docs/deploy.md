@@ -200,6 +200,11 @@ SHEET_SCHEMA_PATH=config/planilha.yaml
 GOOGLE_SERVICE_ACCOUNT_FILE=secrets/google-service-account.json
 GOOGLE_SHEET_ID=...
 
+# Google Picker (conectar uma planilha existente). Habilite a "Google Picker API" no
+# projeto do Google Cloud e crie uma API key restrita ao domínio do bot.
+GOOGLE_API_KEY=...
+GOOGLE_PROJECT_NUMBER=...
+
 # App
 TIMEZONE=America/Sao_Paulo
 DEFAULT_CURRENCY=BRL
@@ -312,6 +317,10 @@ OAUTH_REDIRECT_URI=https://agents.viniciusvl.com/finance-flow/oauth/callback
 - Preencha também `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
   `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` e `GOOGLE_SHEET_ID`
   (veja a [seção 6](#6-variáveis-de-ambiente)).
+- Para permitir `/usar_planilha` (escolher uma planilha existente), habilite a **Google
+  Picker API** no mesmo projeto do Google Cloud, crie uma **API key** e preencha
+  `GOOGLE_API_KEY` (e, se o Picker pedir, `GOOGLE_PROJECT_NUMBER` com o número do projeto).
+  Restrinja a API key ao domínio do bot.
 
 ### 9.3 Gerar as chaves de criptografia
 
