@@ -144,6 +144,7 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
 
 def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> UpdateHandler:
     """Monta o BotService com uma planilha por pessoa (T26), sem service account."""
+    from app.annual_sheet import AnnualSheetCloner
     from app.bot import BotService
     from app.connect import ConnectService
     from app.payment import Pagamento
@@ -168,6 +169,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     connect = ConnectService(
         partes.states, partes.users, partes.user_sheets, settings.public_base_url
     )
+    cloner = AnnualSheetCloner(partes.credentials, partes.users)
     memory, chat_agent = _build_chat_parts(settings)
     return BotService(
         telegram,
@@ -187,6 +189,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         users=partes.users,
         creator=partes.creator,
         picker=partes.picker,
+        cloner=cloner,
     )
 
 

@@ -37,6 +37,15 @@ CREATE TABLE IF NOT EXISTS tokens (
 )
 """
 
+_CREATE_SHEETS_ANO = """
+CREATE TABLE IF NOT EXISTS sheets_ano (
+    t_id INTEGER NOT NULL REFERENCES users(t_id) ON DELETE CASCADE,
+    ano INTEGER NOT NULL,
+    sheet_id TEXT NOT NULL,
+    PRIMARY KEY (t_id, ano)
+)
+"""
+
 
 class UserNotFound(Exception):
     """Usuário inexistente (ou sem tokens salvos, quando aplicável)."""
@@ -77,6 +86,7 @@ class UserRepository:
             conn.execute(_CREATE_USERS)
             conn.execute(_CREATE_SHEETS)
             conn.execute(_CREATE_TOKENS)
+            conn.execute(_CREATE_SHEETS_ANO)
 
     def upsert_user(
         self,
@@ -183,6 +193,25 @@ class UserRepository:
             row = conn.execute(
                 "SELECT sheet_id FROM sheets WHERE t_id = ?",
                 (t_id,),
+            ).fetchone()
+        return None if row is None else row[0]
+
+    def set_sheet_ano(self, t_id: int, ano: int, sheet_id: str) -> None:
+        """Guarda a planilha do modelo anual usada naquele ano (virada de ano, T39)."""
+        with closing(self._connect()) as conn, conn:
+            self._require_user(conn, t_id)
+            conn.execute(
+                "INSERT INTO sheets_ano (t_id, ano, sheet_id) VALUES (?, ?, ?) "
+                "ON CONFLICT(t_id, ano) DO UPDATE SET sheet_id = excluded.sheet_id",
+                (t_id, ano, sheet_id),
+            )
+
+    def get_sheet_ano(self, t_id: int, ano: int) -> str | None:
+        """Planilha anual daquele ano, ou `None` se ainda não houver."""
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT sheet_id FROM sheets_ano WHERE t_id = ? AND ano = ?",
+                (t_id, ano),
             ).fetchone()
         return None if row is None else row[0]
 

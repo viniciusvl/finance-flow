@@ -14,7 +14,7 @@ from typing import Any, Protocol
 import gspread
 
 from app.sheet_schema import SheetSchema
-from app.template_anual import LAYOUT_DESCONHECIDO, detectar_layout
+from app.template_anual import LAYOUT_ANUAL, LAYOUT_DESCONHECIDO, ano_da_planilha, detectar_layout
 from app.user_sheets import gspread_client
 
 # ID de planilha do Google (44 caracteres na prática, mas aceitamos uma faixa segura).
@@ -104,5 +104,10 @@ class SheetPickerService:
         if layout == LAYOUT_DESCONHECIDO:
             raise SheetInvalida("formato de planilha não suportado")
         self.users.set_sheet(t_id, identificador)
+        if layout == LAYOUT_ANUAL:
+            ano = ano_da_planilha(spreadsheet)
+            definir_ano = getattr(self.users, "set_sheet_ano", None)
+            if ano is not None and definir_ano is not None:
+                definir_ano(t_id, ano, identificador)
         self.user_sheets.forget(t_id)
         return layout

@@ -163,3 +163,29 @@ MSG_CORRECAO_NAO_ENTENDI = (
     "🤔 Não entendi o que corrigir. Diga o campo e o novo valor "
     "(valor, categoria, parcelas, data ou descrição), ou toque em Confirmar/Cancelar."
 )
+
+# --- Virada de ano (T39) ---
+MSG_PARCELAS_OUTRO_ANO = (
+    "🗓️ Essa compra tem parcelas em <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>.\n\n"
+    "As parcelas de {ano_atual} ficam na planilha atual. Quer que eu crie a planilha de "
+    "{ano} no seu Google Drive (uma cópia do seu modelo) e grave as parcelas de lá?"
+)
+MSG_PARCELAS_OUTRO_ANO_GRAVADAS = (
+    "✅ <b>Parcelas de {ano_atual} gravadas.</b>\n{url_atual}\n\n"
+    "Também criei a planilha de <b>{ano}</b> e gravei as parcelas de lá:\n{url_ano}"
+)
+MSG_PLANILHA_ANO_EXISTENTE = (
+    "🗓️ Usei a planilha de <b>{ano}</b> que já estava salva:\n{url}\n\n"
+    "As parcelas de {ano_atual} ficaram na planilha atual."
+)
+MSG_PLANILHA_ANO_FALHA = (
+    "⚠️ Não consegui criar/gravar na planilha de {ano} agora. "
+    "Tente de novo tocando em Confirmar ou envie /criar_planilha."
+)
+MSG_CRIAR_PLANILHA_ANO = (
+    "✅ <b>Planilha de {ano} criada!</b>\n{url}\n\n"
+    "Ela é uma cópia do seu modelo, com as tabelas de gastos vazias."
+)
+MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
+MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"

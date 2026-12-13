@@ -2,6 +2,9 @@
 
 ## Não lançado (develop)
 
+- **Virada de ano** (T39): compra com parcelas em outro ano pede aprovação e o bot cria a
+  planilha do ano seguinte (cópia do modelo, tabelas limpas) e grava as parcelas em cada
+  arquivo. `/criar_planilha` também cria a cópia do ano seguinte no modelo anual.
 - **Correção do gasto pendente** (T38): antes de gravar, responda por texto ou áudio o que
   está errado ("o valor era 300", "foram 6x no cartão"); o bot reenvia a confirmação até
   você aprovar. "sim"/"pode salvar" grava; "cancela" descarta.
