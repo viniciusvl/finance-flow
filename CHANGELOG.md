@@ -2,6 +2,12 @@
 
 ## Não lançado (develop)
 
+- **Onboarding e menu de comandos** (T35): quem ainda não conectou o Google ou não tem
+  planilha recebe uma mensagem padrão (com `/google` e `/criar_planilha`) **antes** de o gasto
+  ser processado — nada de confirmação de um registro que não teria onde ser gravado.
+  Digitar `/` no Telegram agora mostra os comandos com a descrição de cada um
+  (`setMyCommands` no startup). `/google` é o comando principal (`/conectar` continua como
+  apelido) e `/criar_planilha` cria a planilha pelo próprio chat.
 - **O agente não faz contas** (T34, #105): seis ferramentas novas de cálculo
   (`comparar_periodos`, `media_por_periodo`, `maiores_gastos`, `contar_gastos`,
   `participacao_por_categoria`, `evolucao_mensal`) e `total_periodo` com várias categorias.

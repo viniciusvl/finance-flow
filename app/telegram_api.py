@@ -130,3 +130,8 @@ class TelegramClient:
         }
         await self._call("setWebhook", payload)
         return True
+
+    async def set_my_commands(self, commands: list[dict[str, str]]) -> bool:
+        """Registra os comandos do bot (menu ``/``) com nome e descrição (T35)."""
+        await self._call("setMyCommands", {"commands": commands})
+        return True

@@ -24,6 +24,7 @@ from app.messages import (
     MSG_CANCELLED,
     MSG_CHAT_FALHOU,
     MSG_CONECTAR,
+    MSG_CRIAR_PLANILHA_FALHA,
     MSG_DESCONECTADO,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
@@ -33,8 +34,12 @@ from app.messages import (
     MSG_NOT_EXPENSE,
     MSG_NOT_OWNER,
     MSG_NOVA_CONVERSA,
+    MSG_ONBOARDING,
+    MSG_ONBOARDING_SEM_PLANILHA,
     MSG_OUTRO,
+    MSG_PLANILHA_CRIADA,
     MSG_PRECISA_CONECTAR,
+    MSG_RECONECTAR,
     MSG_ROUTER_FAILED,
     MSG_SAVE_FAILED,
     MSG_SAVED_HEADER,
@@ -46,6 +51,7 @@ from app.messages import (
 from app.payment import MetodoPagamento, Pagamento
 from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
+from app.sheet_creator import sheet_url
 from app.sheets import SheetsError
 from app.telegram_api import confirmation_keyboard
 from app.user_sheets import SheetMissing, SheetNotCreated
@@ -54,6 +60,12 @@ logger = logging.getLogger(__name__)
 
 # Comandos aceitos no modo dono (o sufixo ``@NomeDoBot`` é ignorado).
 _COMANDOS = frozenset({"/start", "/help"})
+
+# Apelidos aceitos no modo multiusuário (T35): nomes antigos e variantes.
+_APELIDOS = {
+    "/conectar": "/google",
+    "/criar-planilha": "/criar_planilha",
+}
 
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
 CONFIRMADOS_TTL = timedelta(minutes=10)
@@ -159,6 +171,8 @@ class BotService:
         connect: Any = None,
         memory: Any = None,
         chat_agent: Any = None,
+        users: Any = None,
+        creator: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -175,6 +189,10 @@ class BotService:
         self.sheets = sheets
         self.recovery = recovery
         self.connect = connect
+        # Onboarding (T35): conta Google e planilha de cada pessoa. Sem os dois, o gate
+        # de "usuário sem conta/planilha" fica desligado (modo dono e fakes antigos).
+        self.users = users
+        self.creator = creator
         # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
         self.memory = memory
         self.chat_agent = chat_agent
@@ -229,22 +247,44 @@ class BotService:
     async def _processar_mensagem(
         self, chat_id: int, user_id: int, message: dict[str, Any]
     ) -> None:
-        """Transcreve (se preciso), trata comandos e roteia o texto da mensagem."""
+        """Trata comandos, barra quem não tem conta/planilha e roteia o texto."""
+        text = message.get("text")
+        if text is not None:
+            comando = _comando(text)
+            if comando == "/novo" and self.memory is not None:
+                await self._handle_novo(chat_id)
+                return
+            if self.sheets is not None and comando is not None:
+                await self._handle_command(chat_id, user_id, comando)
+                return
+        # Antes de transcrever ou rotear: sem conta Google/planilha, explica o onboarding
+        # e não gasta LLM à toa (T35).
+        aviso = await self._aviso_onboarding(user_id)
+        if aviso is not None:
+            await self.telegram.send_message(chat_id, aviso)
+            return
         text = await self._resolve_text(chat_id, message)
         if text is None:
             return
-        comando = _comando(text)
-        if comando == "/novo" and self.memory is not None:
-            await self._handle_novo(chat_id)
-            return
-        if self.sheets is not None:
-            if comando is not None:
-                await self._handle_command(chat_id, user_id, comando)
-                return
-        elif _is_command(text):
+        if self.sheets is None and _is_command(text):
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message))
+
+    async def _aviso_onboarding(self, user_id: int) -> str | None:
+        """Mensagem de onboarding (T35), ou `None` quando a pessoa já pode usar o bot.
+
+        Sem usuários/planilhas (modo dono ou fakes antigos), o gate fica desligado.
+        """
+        if self.sheets is None or self.users is None:
+            return None
+        tokens = await asyncio.to_thread(self.users.get_tokens, user_id)
+        if tokens is None:
+            return MSG_ONBOARDING
+        sheet_id = await asyncio.to_thread(self.users.get_sheet, user_id)
+        if sheet_id is None:
+            return MSG_ONBOARDING_SEM_PLANILHA
+        return None
 
     async def _handle_novo(self, chat_id: int) -> None:
         """`/novo`: esquece a conversa; o próprio comando não entra na memória."""
@@ -256,20 +296,55 @@ class BotService:
 
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
         """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
-        if comando == "/conectar":
+        comando = _APELIDOS.get(comando, comando)
+        if comando == "/google":
             url = await self.connect.link(user_id)
             await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
+        elif comando == "/criar_planilha":
+            await self._criar_planilha(chat_id, user_id)
         elif comando == "/desconectar":
             if self.connect.disconnect(user_id):
                 await self.telegram.send_message(chat_id, MSG_DESCONECTADO)
             else:
                 await self.telegram.send_message(chat_id, MSG_NAO_CONECTADO)
         elif comando == "/planilha":
-            link = self.connect.sheet_link(user_id)
-            texto = MSG_SUA_PLANILHA.format(url=link) if link else MSG_PRECISA_CONECTAR
-            await self.telegram.send_message(chat_id, texto)
+            await self._mostrar_planilha(chat_id, user_id)
         else:
-            await self.telegram.send_message(chat_id, MSG_HELP)
+            aviso = await self._aviso_onboarding(user_id)
+            await self.telegram.send_message(chat_id, aviso or MSG_HELP)
+
+    async def _mostrar_planilha(self, chat_id: int, user_id: int) -> None:
+        """`/planilha`: link da planilha ou o que falta para ter uma."""
+        aviso = await self._aviso_onboarding(user_id)
+        if aviso is not None:
+            await self.telegram.send_message(chat_id, aviso)
+            return
+        link = self.connect.sheet_link(user_id)
+        texto = MSG_SUA_PLANILHA.format(url=link) if link else MSG_PRECISA_CONECTAR
+        await self.telegram.send_message(chat_id, texto)
+
+    async def _criar_planilha(self, chat_id: int, user_id: int) -> None:
+        """`/criar_planilha`: cria a planilha da pessoa (idempotente) e manda o link."""
+        aviso = await self._aviso_onboarding(user_id)
+        if aviso is not None and aviso != MSG_ONBOARDING_SEM_PLANILHA:
+            await self.telegram.send_message(chat_id, aviso)
+            return
+        if self.creator is None:
+            await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
+            return
+        try:
+            sheet_id, criada = await self.creator.ensure_sheet(user_id)
+        except ReconnectRequired:
+            logger.exception("Usuário sem acesso ao Google ao criar a planilha")
+            await self.telegram.send_message(chat_id, MSG_RECONECTAR)
+            return
+        except SheetsError:
+            logger.exception("Falha ao criar a planilha")
+            await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
+            return
+        link = sheet_url(sheet_id)
+        texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
+        await self.telegram.send_message(chat_id, texto.format(url=link))
 
     async def _resolve_text(self, chat_id: int, message: dict[str, Any]) -> str | None:
         """Devolve o texto da mensagem, transcrevendo voz/áudio quando necessário."""
