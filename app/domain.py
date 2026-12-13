@@ -20,11 +20,65 @@ class Currency(StrEnum):
 
 class Category(StrEnum):
     ALIMENTACAO = "alimentação"
+    COMPRAS_GERAIS = "compras gerais"
+    LAZER = "lazer"
+    BELEZA = "beleza"
+    SAUDE = "saúde"
+    TRANSFERENCIAS = "transferências"
     TRANSPORTE = "transporte"
-    HOSPEDAGEM = "hospedagem"
-    COMPRAS = "compras"
-    PASSEIOS = "passeios"
+    ROUPAS = "roupas"
+    ESSENCIAL = "essencial"
+    MERCADO = "mercado"
+    CONTAS_GERAIS = "contas gerais"
+    ASSINATURAS = "assinaturas"
+    PETS = "pets"
+    EDUCACAO = "educação"
+    FILHOS = "filhos"
+    PRESENTES = "presentes"
+    CONTAS_PESSOAIS = "contas pessoais"
+    FATURA_CARTAO = "fatura cartão"
+    MORADIA = "moradia"
+    ESTILO_VIDA = "estilo de vida"
+    IMPREVISTOS = "imprevistos"
+    MIMOS = "mimos p/mim"
+    LANCHES = "lanches/cafes"
+    BOBEIRAS = "bobeiras"
     OUTROS = "outros"
+    # Valores do modelo antigo (planilha "Gastos"): continuam válidos nas planilhas antigas.
+    COMPRAS = "compras"
+    HOSPEDAGEM = "hospedagem"
+    PASSEIOS = "passeios"
+
+
+# Categorias do modelo anual ("Minhas finanças"), usadas no prompt do extrator.
+CATEGORIAS_MODELO: tuple[str, ...] = (
+    "alimentação",
+    "compras gerais",
+    "lazer",
+    "beleza",
+    "saúde",
+    "transferências",
+    "transporte",
+    "roupas",
+    "essencial",
+    "mercado",
+    "contas gerais",
+    "assinaturas",
+    "pets",
+    "educação",
+    "filhos",
+    "presentes",
+    "hospedagem",
+    "contas pessoais",
+    "fatura cartão",
+    "moradia",
+    "estilo de vida",
+    "imprevistos",
+    "mimos p/mim",
+    "lanches/cafes",
+    "bobeiras",
+    "outros",
+)
 
 
 class PaymentMethod(StrEnum):
@@ -123,6 +177,16 @@ _CURRENCY_ALIASES: dict[str, Currency] = {
 }
 
 _CATEGORY_BY_KEY: dict[str, Category] = {_normalize_key(c.value): c for c in Category}
+# Apelidos de categoria aceitos na leitura/extração.
+_CATEGORY_ALIASES: dict[str, Category] = {
+    "tranferencias": Category.TRANSFERENCIAS,
+    "uber/transporte": Category.TRANSPORTE,
+    "uber": Category.TRANSPORTE,
+    "lanches": Category.LANCHES,
+    "cafes": Category.LANCHES,
+    "mimos": Category.MIMOS,
+    "faturadocartao": Category.FATURA_CARTAO,
+}
 _PAYMENT_METHOD_BY_KEY: dict[str, PaymentMethod] = {
     _normalize_key(p.value): p for p in PaymentMethod
 }
@@ -142,7 +206,8 @@ def _normalize_category(value: object) -> Category:
     """Normaliza a categoria; desconhecida ou `None` vira `outros`."""
     if value is None:
         return Category.OUTROS
-    return _CATEGORY_BY_KEY.get(_normalize_key(value), Category.OUTROS)
+    chave = _normalize_key(value)
+    return _CATEGORY_BY_KEY.get(chave) or _CATEGORY_ALIASES.get(chave, Category.OUTROS)
 
 
 def _normalize_payment_method(value: object) -> PaymentMethod:

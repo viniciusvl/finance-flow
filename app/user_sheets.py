@@ -15,6 +15,13 @@ from google.oauth2.credentials import Credentials
 from app.queries import GastosRepository, Registro
 from app.sheet_schema import SheetSchema
 from app.sheets import PagamentoSheetWriter
+from app.template_anual import (
+    LAYOUT_ANUAL,
+    LAYOUT_DESCONHECIDO,
+    TemplateAnualRepository,
+    TemplateAnualWriter,
+    detectar_layout,
+)
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -26,6 +33,10 @@ class SheetNotCreated(Exception):
 
 class SheetMissing(Exception):
     """Planilha apagada, sem acesso ou sem a aba do schema."""
+
+
+class LayoutNaoSuportado(Exception):
+    """Planilha conectada não segue nem o modelo anual nem o formato do schema."""
 
 
 def gspread_client(access_token: str) -> gspread.Client:
@@ -45,8 +56,9 @@ class _Entry:
 
     token: str
     sheet_id: str
-    writer: PagamentoSheetWriter
-    gastos: GastosRepository
+    writer: Any
+    gastos: Any
+    layout: str
 
 
 def _api_error_status(exc: gspread.exceptions.APIError) -> int | None:
@@ -150,30 +162,55 @@ class UserSheets:
             return entry
 
     async def _build(self, t_id: int, token: str, sheet_id: str) -> _Entry:
-        """Abre a aba do schema com o token do usuário e cria os objetos."""
+        """Abre a planilha, detecta o layout e cria o escritor/leitor adequado."""
         try:
-            worksheet = await asyncio.to_thread(self._open_worksheet, token, sheet_id)
+            spreadsheet = await asyncio.to_thread(self._open_spreadsheet, token, sheet_id)
         except gspread.exceptions.SpreadsheetNotFound as exc:
             self._cache.pop(t_id, None)
             raise SheetMissing("planilha do usuário não encontrada") from exc
         except gspread.exceptions.WorksheetNotFound as exc:
             self._cache.pop(t_id, None)
-            raise SheetMissing(f"aba {self.schema.aba!r} não encontrada na planilha") from exc
+            raise SheetMissing("aba da planilha do usuário não encontrada") from exc
         except gspread.exceptions.APIError as exc:
             if _api_error_status(exc) not in (403, 404):
                 raise
             self._cache.pop(t_id, None)
             raise SheetMissing("sem acesso à planilha do usuário") from exc
+
+        try:
+            layout = await asyncio.to_thread(detectar_layout, spreadsheet, self.schema)
+        except Exception as exc:
+            self._cache.pop(t_id, None)
+            raise SheetMissing("falha ao reconhecer a planilha do usuário") from exc
+
+        if layout == LAYOUT_ANUAL:
+            return _Entry(
+                token=token,
+                sheet_id=sheet_id,
+                writer=TemplateAnualWriter(spreadsheet),
+                gastos=TemplateAnualRepository(spreadsheet),
+                layout=layout,
+            )
+        if layout == LAYOUT_DESCONHECIDO:
+            self._cache.pop(t_id, None)
+            raise LayoutNaoSuportado("planilha em formato não suportado")
+
+        try:
+            worksheet = await asyncio.to_thread(spreadsheet.worksheet, self.schema.aba)
+        except gspread.exceptions.WorksheetNotFound as exc:
+            self._cache.pop(t_id, None)
+            raise SheetMissing(f"aba {self.schema.aba!r} não encontrada na planilha") from exc
         return _Entry(
             token=token,
             sheet_id=sheet_id,
             writer=PagamentoSheetWriter(worksheet, self.schema),
             gastos=GastosRepository(worksheet, self.schema),
+            layout=layout,
         )
 
-    def _open_worksheet(self, token: str, sheet_id: str) -> Any:
-        """Abre a aba do schema na planilha do usuário (chamado numa thread)."""
-        return self.client_factory(token).open_by_key(sheet_id).worksheet(self.schema.aba)
+    def _open_spreadsheet(self, token: str, sheet_id: str) -> Any:
+        """Abre a planilha do usuário (chamado numa thread)."""
+        return self.client_factory(token).open_by_key(sheet_id)
 
     def _lock_for(self, t_id: int) -> asyncio.Lock:
         """Lock do usuário, criado sob demanda (sem `await` entre get e set)."""

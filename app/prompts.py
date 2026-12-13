@@ -73,7 +73,11 @@ null se não mencionada
 - "metodo_pagamento": "dinheiro" | "debito" | "credito_a_vista" | "credito_parcelado" | \
 "pix" | "boleto" | "transferencia" | "outro" | null — TED/DOC = transferencia
 - "quant_parcelas": integer | null — só para crédito parcelado ("em 10x" → 10)
-- "categoria": "alimentação" | "transporte" | "hospedagem" | "compras" | "passeios" | "outros"
+- "categoria": "alimentação" | "compras gerais" | "lazer" | "beleza" | "saúde" | \
+"transferências" | "transporte" | "roupas" | "essencial" | "mercado" | "contas gerais" | \
+"assinaturas" | "pets" | "educação" | "filhos" | "presentes" | "hospedagem" | \
+"contas pessoais" | "fatura cartão" | "moradia" | "estilo de vida" | "imprevistos" | \
+"mimos p/mim" | "lanches/cafes" | "bobeiras" | "outros"
 - "descricao": string — descrição curta (máx. 80 caracteres) em português
 - "data": "YYYY-MM-DD" | null — SOMENTE se a mensagem mencionar a data ("ontem", "dia 5"); \
 caso contrário null
