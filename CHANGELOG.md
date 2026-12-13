@@ -2,6 +2,9 @@
 
 ## Não lançado (develop)
 
+- **Correção do gasto pendente** (T38): antes de gravar, responda por texto ou áudio o que
+  está errado ("o valor era 300", "foram 6x no cartão"); o bot reenvia a confirmação até
+  você aprovar. "sim"/"pode salvar" grava; "cancela" descarta.
 - **Conectar planilha existente** (T37): `/usar_planilha` envia o Google Picker; escolha a
   planilha no Drive e o bot valida/usa. Requer `GOOGLE_API_KEY` no servidor.
 - **Modelo anual de planilha** (T36): abas `Jan`…`Dez`, gastos fixos e variáveis; compras

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from app import sheet_recovery
 from app.chat_agent import ChatError
+from app.domain import _normalize_key
 from app.extractor import ExtractionError
 from app.google_credentials import ReconnectRequired
 from app.memory import Context
@@ -24,6 +25,9 @@ from app.messages import (
     MSG_CANCELLED,
     MSG_CHAT_FALHOU,
     MSG_CONECTAR,
+    MSG_CORRECAO_CANCELADA,
+    MSG_CORRECAO_FALHOU,
+    MSG_CORRECAO_NAO_ENTENDI,
     MSG_CRIAR_PLANILHA_FALHA,
     MSG_DESCONECTADO,
     MSG_ESCOLHER_PLANILHA,
@@ -71,6 +75,32 @@ _APELIDOS = {
     "/usar-planilha": "/usar_planilha",
     "/trocar-planilha": "/trocar_planilha",
 }
+
+# Respostas curtas aceitas enquanto um gasto espera confirmação (T38).
+_CANCELAR = frozenset(
+    _normalize_key(t)
+    for t in ("cancela", "cancelar", "cancele", "deixa", "deixa pra lá", "desisto", "esquece")
+)
+_CONFIRMAR = frozenset(
+    _normalize_key(t)
+    for t in (
+        "sim",
+        "isso",
+        "isso mesmo",
+        "certo",
+        "correto",
+        "perfeito",
+        "ok",
+        "okay",
+        "confirmo",
+        "aprovado",
+        "aprovo",
+        "pode salvar",
+        "pode gravar",
+        "está certo",
+        "tudo certo",
+    )
+)
 
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
 CONFIRMADOS_TTL = timedelta(minutes=10)
@@ -276,6 +306,13 @@ class BotService:
         if self.sheets is None and _is_command(text):
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
+        if not _is_command(text):
+            pendente = self._pendente_do_chat(chat_id, user_id)
+            if pendente is not None:
+                await self._tratar_correcao(
+                    chat_id, user_id, text, pendente, self._recebido_em(message), message
+                )
+                return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message))
 
     async def _aviso_onboarding(self, user_id: int) -> str | None:
@@ -294,12 +331,106 @@ class BotService:
         return None
 
     async def _handle_novo(self, chat_id: int) -> None:
-        """`/novo`: esquece a conversa; o próprio comando não entra na memória."""
+        """`/novo`: esquece a conversa e descarta um gasto pendente (se houver)."""
         try:
             self.memory.reset(chat_id)
         except Exception:  # noqa: BLE001 - a memória é best effort
             logger.warning("Falha ao apagar a conversa do chat %s", chat_id)
+        pendente = self._pendente_do_chat(chat_id, None)
+        if pendente is not None:
+            self.store.delete(pendente.id)
         await self.telegram.send_message(chat_id, MSG_NOVA_CONVERSA)
+
+    def _pendente_do_chat(self, chat_id: int, user_id: int | None) -> Any:
+        """Pendente mais recente do chat (do mesmo usuário, quando informado)."""
+        if self.store is None:
+            return None
+        buscar = getattr(self.store, "latest_for_chat", None)
+        if buscar is None:
+            return None
+        try:
+            pendente = buscar(chat_id)
+        except Exception:  # noqa: BLE001 - o store não pode derrubar o atendimento
+            logger.warning("Falha ao buscar o gasto pendente do chat %s", chat_id)
+            return None
+        if pendente is None:
+            return None
+        if user_id is not None and pendente.user_id != user_id:
+            return None
+        return pendente
+
+    async def _tratar_correcao(
+        self,
+        chat_id: int,
+        user_id: int,
+        text: str,
+        pendente: Any,
+        recebido_em: datetime,
+        message: dict[str, Any],
+    ) -> None:
+        """Corrige (ou confirma/cancela) o gasto pendente por texto/áudio (T38)."""
+        chave = _normalize_key(text)
+        if chave in _CANCELAR:
+            self.store.delete(pendente.id)
+            await self._responder(chat_id, MSG_CORRECAO_CANCELADA)
+            return
+        if chave in _CONFIRMAR:
+            await self._confirmar_texto(chat_id, pendente, message.get("from") or {})
+            return
+        resultado = await self._corrigir_com_llm(chat_id, text, pendente, recebido_em)
+        if resultado is None:
+            return
+        if resultado.pagamento is None:
+            await self._responder(
+                chat_id, resultado.pergunta or resultado.erro or MSG_CORRECAO_NAO_ENTENDI
+            )
+            return
+        self.store.delete(pendente.id)
+        novo_id = self.store.save(chat_id, user_id, resultado.pagamento)
+        await self._responder(
+            chat_id,
+            format_confirmacao(resultado.pagamento),
+            reply_markup=confirmation_keyboard(novo_id),
+        )
+
+    async def _corrigir_com_llm(
+        self, chat_id: int, text: str, pendente: Any, recebido_em: datetime
+    ) -> Any:
+        """Chama o extrator para aplicar a correção; falha vira mensagem e `None`."""
+        corrigir = getattr(self.extractor, "corrigir", None)
+        if corrigir is None:
+            await self._responder(chat_id, MSG_CORRECAO_FALHOU)
+            return None
+        try:
+            return await corrigir(text, pendente.expense, recebido_em)
+        except Exception:  # noqa: BLE001 - falha do LLM não pode derrubar o update
+            logger.exception("Falha ao corrigir o gasto pendente")
+            await self._responder(chat_id, MSG_CORRECAO_FALHOU)
+            return None
+
+    async def _confirmar_texto(self, chat_id: int, pendente: Any, sender: dict[str, Any]) -> None:
+        """Confirma o pendente quando a pessoa responde "sim"/"pode salvar" (T38)."""
+        try:
+            await self._gravar(pendente, sender, pendente.id)
+        except LayoutNaoSuportado:
+            logger.exception("Planilha do usuário em formato não suportado")
+            await self._responder(chat_id, MSG_PLANILHA_FORMATO)
+            return
+        except SheetMissing:
+            logger.exception("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+            return
+        except (SheetNotCreated, ReconnectRequired):
+            logger.exception("Usuário sem planilha ou sem acesso ao Google")
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
+            return
+        except SheetsError:
+            logger.exception("Falha ao gravar na planilha")
+            await self._responder(chat_id, MSG_SAVE_FAILED)
+            return
+        self.store.delete(pendente.id)
+        self._marcar_confirmado(pendente.id)
+        await self._responder(chat_id, format_registrado(pendente.expense))
 
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
         """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
