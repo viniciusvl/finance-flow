@@ -322,6 +322,34 @@ OAUTH_REDIRECT_URI=https://agents.viniciusvl.com/finance-flow/oauth/callback
   `GOOGLE_API_KEY` (e, se o Picker pedir, `GOOGLE_PROJECT_NUMBER` com o número do projeto).
   Restrinja a API key ao domínio do bot.
 
+  Passo a passo:
+
+  1. Abra <https://console.cloud.google.com/> e selecione o **mesmo projeto** do cliente
+     OAuth (`GOOGLE_OAUTH_CLIENT_ID`).
+  2. Em **APIs e serviços → Biblioteca**, procure **Google Picker API** e clique em
+     **Ativar**.
+  3. Em **APIs e serviços → Credenciais → Criar credenciais → Chave de API**, copie a
+     chave gerada (`AIza…`).
+  4. Clique na chave para restringir:
+     - **Restrições de aplicativo → Sites**: adicione
+       `https://agents.viniciusvl.com/*` (e `http://localhost:*` se for testar local);
+     - **Restrições de API → Restringir chave**: marque **Google Picker API**.
+     A chave é pública (vai para o navegador), por isso a restrição por site/API é
+     importante — nunca use a chave sem restrição.
+  5. (Opcional) `GOOGLE_PROJECT_NUMBER`: em **Painel/Informações do projeto**, copie o
+     **Número do projeto** (só números) e use como `AppId` do Picker.
+  6. No `.env`:
+
+     ```dotenv
+     GOOGLE_API_KEY=AIza...
+     GOOGLE_PROJECT_NUMBER=123456789
+     ```
+
+  7. Aplique: `docker compose up -d` (recria o container com as novas variáveis).
+  8. Teste no Telegram: `/usar_planilha` → abra o link → **Escolher planilha no Google
+     Drive**. Se a janela não abrir, confira no console do navegador se a API key está
+     restrita ao domínio certo e se a Picker API está ativa.
+
 ### 9.3 Gerar as chaves de criptografia
 
 Gere uma chave Fernet para cifrar os tokens do Google no banco. `tools/` não entra na
