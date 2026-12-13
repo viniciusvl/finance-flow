@@ -7,8 +7,9 @@ MSG_HELP = (
     "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
-    "Comandos: /conectar para ligar a sua planilha do Google, /planilha para ver o link "
-    "dela, /desconectar para desligar a sua conta e /novo para começar uma conversa nova."
+    "Comandos: /google (ou /conectar) para ligar a sua planilha do Google, /criar_planilha "
+    "para criar a planilha, /planilha para ver o link dela, /desconectar para desligar a sua "
+    "conta e /novo para começar uma conversa nova."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -109,4 +110,21 @@ MSG_NOVA_CONVERSA = (
 MSG_CHAT_SEM_CALCULO = (
     "🤔 Ainda não consigo calcular isso com segurança. Posso consultar totais, médias, "
     "comparações e listas de gastos — tente perguntar de outro jeito."
+)
+
+# --- Onboarding antes de processar a mensagem (T35) ---
+MSG_ONBOARDING = (
+    "Olá! Para continuar, você precisa conectar sua conta Google para eu acessar ou criar "
+    "sua planilha de gastos.\n\n"
+    "Para isso, digite o comando /google.\n"
+    "Depois que logar com o Google, digite /criar_planilha e então conseguirei fazer "
+    "modificações por lá!"
+)
+MSG_ONBOARDING_SEM_PLANILHA = (
+    "Olá! Sua conta Google já está conectada, mas você ainda não tem uma planilha de gastos.\n\n"
+    "Digite /criar_planilha para eu criar a sua planilha e então conseguirei fazer "
+    "modificações por lá!"
+)
+MSG_CRIAR_PLANILHA_FALHA = (
+    "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes com /criar_planilha."
 )

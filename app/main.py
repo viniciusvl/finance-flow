@@ -19,6 +19,8 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 from app.config import Settings, get_settings
 
+logger = logging.getLogger(__name__)
+
 if TYPE_CHECKING:
     from app.crypto import TokenCipher
     from app.google_credentials import CredentialProvider
@@ -180,6 +182,8 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         connect=connect,
         memory=memory,
         chat_agent=chat_agent,
+        users=partes.users,
+        creator=partes.creator,
     )
 
 
@@ -310,6 +314,7 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         handler = service if service is not None else build_service(settings, multiusuario)
         app.state.service = handler
+        await _registrar_comandos(handler, settings.multiusuario_ativo)
         try:
             yield
         finally:
@@ -360,6 +365,20 @@ def create_app(
         return {"ok": True}
 
     return app
+
+
+async def _registrar_comandos(handler: Any, multiusuario: bool) -> None:
+    """Registra o menu ``/`` do Telegram (T35); falha só gera aviso, não derruba o app."""
+    telegram = getattr(handler, "telegram", None)
+    setter = getattr(telegram, "set_my_commands", None)
+    if setter is None:
+        return
+    from app.onboarding import comandos_do_bot
+
+    try:
+        await setter(comandos_do_bot(multiusuario))
+    except Exception:  # noqa: BLE001 - o menu é acessório; o bot continua funcionando
+        logger.warning("Falha ao registrar os comandos no Telegram")
 
 
 async def _close_handler(handler: Any) -> None:
