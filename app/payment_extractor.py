@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from openai import AsyncOpenAI
 from pydantic import ValidationError
 
+from app.domain import CATEGORIAS_MODELO
 from app.extractor import (
     MSG_DEFAULT_NOT_EXPENSE,
     MSG_INVALID_RESPONSE,
@@ -23,7 +24,7 @@ from app.extractor import (
 )
 from app.messages import MSG_PERGUNTA_PARCELAS, MSG_PERGUNTA_VALOR
 from app.payment import MetodoPagamento, Pagamento, normalizar_metodo
-from app.prompts import PAYMENT_EXTRACTION_SYSTEM_PROMPT
+from app.prompts import CORRECTION_SYSTEM_PROMPT, PAYMENT_EXTRACTION_SYSTEM_PROMPT
 from app.sheet_schema import SheetSchema
 
 logger = logging.getLogger(__name__)
@@ -137,6 +138,41 @@ class PaymentExtractor:
         if not data.get("is_pagamento"):
             return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
 
+        return self._resultado(data, texto, local)
+
+    async def corrigir(self, texto: str, atual: Any, recebido_em: datetime) -> ResultadoExtracao:
+        """Atualiza um gasto pendente a partir de uma correção em texto (T38)."""
+        if not texto or not texto.strip():
+            return ResultadoExtracao(erro=MSG_DEFAULT_NOT_EXPENSE)
+
+        local = recebido_em.astimezone(ZoneInfo(self.timezone))
+        system = CORRECTION_SYSTEM_PROMPT.format(
+            agora=local.strftime("%H:%M"),
+            hoje=local.date().isoformat(),
+            moeda_padrao=self.default_currency,
+            atual=json.dumps(atual.model_dump(mode="json"), ensure_ascii=False, indent=2),
+            categorias=" | ".join(f'"{c}"' for c in CATEGORIAS_MODELO),
+        )
+        response = await self._call_api(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": texto},
+            ]
+        )
+        content = self._content_from_response(response)
+        logger.debug("Resposta bruta da correção: %r", content)
+
+        data = self._parse_content(content)
+        if data is None:
+            return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
+        if not data.get("is_pagamento"):
+            return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
+        return self._resultado(
+            self._completar_com_atual(data, atual), atual.texto_original or texto, local
+        )
+
+    def _resultado(self, data: dict[str, Any], texto: str, local: datetime) -> ResultadoExtracao:
+        """Valida o JSON do LLM e monta o `Pagamento` (mesmas regras da extração)."""
         # Passo 7: valor ausente → o bot pergunta ao usuário.
         if data.get("valor_compra") is None:
             return ResultadoExtracao(pergunta=MSG_PERGUNTA_VALOR)
@@ -165,6 +201,27 @@ class PaymentExtractor:
             return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
 
         return ResultadoExtracao(pagamento=pagamento)
+
+    @staticmethod
+    def _completar_com_atual(data: dict[str, Any], atual: Any) -> dict[str, Any]:
+        """Mantém os valores atuais nos campos que a correção não devolveu."""
+        completo = dict(data)
+
+        def atual_ou(chave: str, valor: Any) -> Any:
+            novo = completo.get(chave)
+            return valor if novo is None or novo == "" else novo
+
+        completo["valor_compra"] = atual_ou("valor_compra", atual.valor_compra)
+        completo["moeda"] = atual_ou("moeda", atual.moeda)
+        completo["metodo_pagamento"] = atual_ou("metodo_pagamento", atual.metodo_pagamento)
+        if completo.get("quant_parcelas") is None:
+            completo["quant_parcelas"] = atual.quant_parcelas
+        completo["categoria"] = atual_ou("categoria", atual.categoria)
+        completo["descricao"] = atual_ou("descricao", atual.descricao)
+        completo["data"] = atual_ou("data", atual.data.isoformat())
+        if completo.get("hora") is None and atual.hora is not None:
+            completo["hora"] = atual.hora.strftime("%H:%M")
+        return completo
 
     @staticmethod
     def _precisa_perguntar_parcelas(metodo: MetodoPagamento, quant_parcelas: Any) -> bool:

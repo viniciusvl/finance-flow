@@ -106,6 +106,10 @@ e o que cada um faz.
 
 ## Conversa
 
+Enquanto você manda o gasto, o bot mostra a confirmação antes de gravar. Se algo estiver
+errado, responda por texto ou áudio (ex.: *"o valor era 300"*, *"foram 6x no cartão"*) e o
+bot envia a confirmação corrigida; diga *"sim"* ou toque em Confirmar para gravar.
+
 Além de registrar gastos, dá para conversar sobre eles: *"quanto gastei a mais que no mês
 passado?"*, *"qual minha média por semana em outubro?"*, *"quanto % foi mercado?"*, *"e só
 no cartão?"*. O agente lembra das mensagens recentes (com um resumo do que veio antes) e

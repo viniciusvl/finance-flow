@@ -152,3 +152,14 @@ MSG_PLANILHA_INVALIDA = (
     "⚠️ Não consegui usar essa planilha. Ela precisa ser o modelo anual (abas Jan…Dez) "
     "ou o modelo antigo (aba Gastos). Tente escolher outra."
 )
+
+# --- Correção do gasto pendente (T38) ---
+MSG_CORRECAO_CANCELADA = "❌ Tudo bem, cancelei este gasto. Quando quiser, mande o gasto de novo."
+MSG_CORRECAO_FALHOU = (
+    "😕 Não consegui entender a correção. Pode dizer o que mudar? "
+    "Ex.: <i>o valor era 300, não 30</i> ou <i>foram 6x no cartão</i>."
+)
+MSG_CORRECAO_NAO_ENTENDI = (
+    "🤔 Não entendi o que corrigir. Diga o campo e o novo valor "
+    "(valor, categoria, parcelas, data ou descrição), ou toque em Confirmar/Cancelar."
+)
