@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
+    from app.sheet_picker import SheetPickerService
     from app.sheet_schema import SheetSchema
     from app.telegram_api import TelegramClient
     from app.user_sheets import UserSheets
@@ -56,6 +57,7 @@ class _Multiusuario:
     credentials: CredentialProvider
     creator: SheetCreator
     user_sheets: UserSheets
+    picker: SheetPickerService
 
 
 def build_service(settings: Settings, multiusuario: _Multiusuario | None = None) -> UpdateHandler:
@@ -184,6 +186,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         chat_agent=chat_agent,
         users=partes.users,
         creator=partes.creator,
+        picker=partes.picker,
     )
 
 
@@ -230,6 +233,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
+    from app.sheet_picker import SheetPickerService
     from app.sheet_schema import SheetSchema
     from app.user_sheets import UserSheets
     from app.users import UserRepository
@@ -247,6 +251,10 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         settings.oauth_redirect_uri,
     )
     credentials = CredentialProvider(users, oauth)
+    user_sheets = UserSheets(credentials, users, schema)
+    picker = SheetPickerService(
+        credentials, users, user_sheets, sessions, schema, settings.base_path
+    )
     return _Multiusuario(
         schema=schema,
         cipher=cipher,
@@ -256,7 +264,8 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         oauth=oauth,
         credentials=credentials,
         creator=SheetCreator(credentials, users, schema, settings.timezone),
-        user_sheets=UserSheets(credentials, users, schema),
+        user_sheets=user_sheets,
+        picker=picker,
     )
 
 
@@ -266,7 +275,10 @@ def _token_keys(valor: str) -> list[str]:
 
 
 def _build_login_deps(
-    partes: _Multiusuario, telegram: TelegramClient, base_path: str = ""
+    partes: _Multiusuario,
+    telegram: TelegramClient,
+    base_path: str = "",
+    settings: Settings | None = None,
 ) -> LoginDeps:
     """Dependências do router de login com as mesmas instâncias usadas pelo bot."""
     from app.web_login import LoginDeps
@@ -282,6 +294,10 @@ def _build_login_deps(
         creator=partes.creator,
         notify=notify,
         base_path=base_path,
+        picker=getattr(partes, "picker", None),
+        google_client_id=settings.google_oauth_client_id if settings else "",
+        google_api_key=settings.google_api_key if settings else "",
+        google_project_number=settings.google_project_number if settings else "",
     )
 
 
@@ -308,7 +324,7 @@ def create_app(
     login_telegram: TelegramClient | None = None
     if multiusuario is not None and login_deps is None:
         login_telegram = TelegramClient(settings.telegram_bot_token)
-        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path)
+        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

@@ -26,6 +26,7 @@ from app.messages import (
     MSG_CONECTAR,
     MSG_CRIAR_PLANILHA_FALHA,
     MSG_DESCONECTADO,
+    MSG_ESCOLHER_PLANILHA,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
     MSG_HELP,
@@ -47,6 +48,7 @@ from app.messages import (
     MSG_SUA_PLANILHA,
     MSG_TRANSCRIPTION,
     MSG_TRANSCRIPTION_FAILED,
+    MSG_TROCAR_PLANILHA,
     MSG_UNAUTHORIZED,
 )
 from app.payment import MetodoPagamento, Pagamento
@@ -66,6 +68,8 @@ _COMANDOS = frozenset({"/start", "/help"})
 _APELIDOS = {
     "/conectar": "/google",
     "/criar-planilha": "/criar_planilha",
+    "/usar-planilha": "/usar_planilha",
+    "/trocar-planilha": "/trocar_planilha",
 }
 
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
@@ -174,6 +178,7 @@ class BotService:
         chat_agent: Any = None,
         users: Any = None,
         creator: Any = None,
+        picker: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -194,6 +199,7 @@ class BotService:
         # de "usuário sem conta/planilha" fica desligado (modo dono e fakes antigos).
         self.users = users
         self.creator = creator
+        self.picker = picker
         # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
         self.memory = memory
         self.chat_agent = chat_agent
@@ -303,6 +309,10 @@ class BotService:
             await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
         elif comando == "/criar_planilha":
             await self._criar_planilha(chat_id, user_id)
+        elif comando == "/usar_planilha":
+            await self._usar_planilha(chat_id, user_id)
+        elif comando == "/trocar_planilha":
+            await self._usar_planilha(chat_id, user_id, trocar=True)
         elif comando == "/desconectar":
             if self.connect.disconnect(user_id):
                 await self.telegram.send_message(chat_id, MSG_DESCONECTADO)
@@ -346,6 +356,20 @@ class BotService:
         link = sheet_url(sheet_id)
         texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
         await self.telegram.send_message(chat_id, texto.format(url=link))
+
+    async def _usar_planilha(self, chat_id: int, user_id: int, trocar: bool = False) -> None:
+        """`/usar_planilha` e `/trocar_planilha`: link do Picker para escolher a planilha."""
+        if self.picker is None:
+            await self.telegram.send_message(chat_id, MSG_HELP)
+            return
+        if self.users is not None:
+            tokens = await asyncio.to_thread(self.users.get_tokens, user_id)
+            if tokens is None:
+                await self.telegram.send_message(chat_id, MSG_ONBOARDING)
+                return
+        url = self.picker.link(user_id)
+        mensagem = MSG_TROCAR_PLANILHA if trocar else MSG_ESCOLHER_PLANILHA
+        await self.telegram.send_message(chat_id, mensagem.format(url=url))
 
     async def _resolve_text(self, chat_id: int, message: dict[str, Any]) -> str | None:
         """Devolve o texto da mensagem, transcrevendo voz/áudio quando necessário."""
