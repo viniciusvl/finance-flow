@@ -549,6 +549,8 @@ class BotService:
         if aviso is not None:
             await self.telegram.send_message(chat_id, aviso)
             return
+        if await self._planilha_sumiu(chat_id, user_id):
+            return
         link = self.connect.sheet_link(user_id)
         if link is None:
             await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
@@ -560,6 +562,10 @@ class BotService:
         aviso = await self._aviso_onboarding(user_id)
         if aviso is not None and aviso != MSG_ONBOARDING_SEM_PLANILHA:
             await self.telegram.send_message(chat_id, aviso)
+            return
+        # Planilha guardada que foi apagada/está na lixeira: oferece a recuperação (T29) em
+        # vez de devolver o link morto.
+        if aviso is None and await self._planilha_sumiu(chat_id, user_id):
             return
         if await self._criar_planilha_do_ano(chat_id, user_id):
             return
@@ -601,13 +607,37 @@ class BotService:
         texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
         await self._enviar_link(chat_id, texto.format(url=link), link, BOTAO_PLANILHA)
 
+    async def _planilha_sumiu(self, chat_id: int, user_id: int) -> bool:
+        """True (e avisa com a recuperação da T29) se a planilha foi apagada/está na lixeira.
+
+        Outras falhas na checagem não bloqueiam: o fluxo segue como antes.
+        """
+        verificar = getattr(self.sheets, "verificar", None)
+        if verificar is None or self.recovery is None:
+            return False
+        try:
+            await verificar(user_id)
+        except SheetMissing:
+            logger.warning("Planilha do usuário %s não existe mais", user_id)
+            await self.recovery.avisar(chat_id)
+            return True
+        except Exception:  # noqa: BLE001 - checagem é best effort
+            logger.warning("Falha ao conferir a planilha do usuário %s", user_id)
+        return False
+
     async def _criar_planilha_do_ano(self, chat_id: int, user_id: int) -> bool:
         """No modelo anual, `/criar_planilha` cria a cópia do ano seguinte (T39)."""
         if self.sheets is None or self.cloner is None:
             return False
         try:
             ano = await self.sheets.ano(user_id)
-        except (SheetNotCreated, SheetMissing, LayoutNaoSuportado, ReconnectRequired):
+        except SheetMissing:
+            if self.recovery is None:
+                return False
+            logger.warning("Planilha do usuário %s não existe mais", user_id)
+            await self.recovery.avisar(chat_id)
+            return True
+        except (SheetNotCreated, LayoutNaoSuportado, ReconnectRequired):
             return False
         except Exception:  # noqa: BLE001 - segue o fluxo antigo
             logger.exception("Falha ao identificar o ano da planilha")

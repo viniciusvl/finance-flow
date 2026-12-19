@@ -63,11 +63,10 @@ MSG_CONEXAO_CANCELADA = (
 
 # --- Planilha excluída (T29) ---
 MSG_PLANILHA_EXCLUIDA = (
-    "⚠️ <b>Não encontrei a sua planilha.</b>\n\n"
-    "A planilha <b>Controle de gastos</b> não existe mais: parece que foi excluída do seu "
-    "Google Drive (ou eu perdi o acesso a ela). Sem ela, não consigo gravar nem consultar "
-    "seus gastos.\n\n"
-    "Quer que eu crie uma planilha nova?"
+    "⚠️ <b>Não consegui acessar a sua planilha.</b>\n\n"
+    "Parece que ela foi apagada ou está na lixeira do Google Drive. Se foi sem querer, "
+    "restaure pela lixeira do Drive e me mande a mensagem de novo.\n\n"
+    "Ou toque no botão para eu criar uma planilha nova."
 )
 MSG_PLANILHA_RECRIADA = (
     "✅ <b>Planilha nova criada!</b>\n{url}\n\n"

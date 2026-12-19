@@ -239,6 +239,7 @@ def _build_llm_parts(settings: Settings, schema: SheetSchema) -> tuple[Any, Any,
 def _build_multiusuario(settings: Settings) -> _Multiusuario:
     """Monta repositórios, stores e clientes do modo multiusuário no mesmo banco."""
     from app.crypto import TokenCipher
+    from app.drive_check import DriveChecker
     from app.google_credentials import CredentialProvider
     from app.google_oauth import GoogleOAuthClient
     from app.idempotency import IdempotencyStore
@@ -265,7 +266,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         settings.oauth_redirect_uri,
     )
     credentials = CredentialProvider(users, oauth)
-    user_sheets = UserSheets(credentials, users, schema)
+    user_sheets = UserSheets(credentials, users, schema, drive=DriveChecker())
     picker = SheetPickerService(
         credentials, users, user_sheets, sessions, schema, settings.public_base_url
     )

@@ -5,6 +5,8 @@ Spec: specs/tasks/T25-planilha-por-usuario.md
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -27,13 +29,23 @@ from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
 
+# Por quanto tempo uma checagem "ok" no Drive vale (evita uma chamada por mensagem).
+_VERIFICACAO_TTL = 300.0
+
 
 class SheetNotCreated(Exception):
     """Usuário ainda não tem planilha criada (sem `sheet_id`)."""
 
 
 class SheetMissing(Exception):
-    """Planilha apagada, sem acesso ou sem a aba do schema."""
+    """Planilha apagada, na lixeira do Drive, sem acesso ou sem a aba do schema.
+
+    `motivo`: ``"apagada"``, ``"lixeira"`` (checagem no Drive) ou ``None``.
+    """
+
+    def __init__(self, mensagem: str = "", motivo: str | None = None) -> None:
+        super().__init__(mensagem)
+        self.motivo = motivo
 
 
 class LayoutNaoSuportado(Exception):
@@ -83,11 +95,20 @@ class UserSheets:
         repo: UserRepository,
         schema: SheetSchema,
         client_factory: Any = gspread_client,
+        drive: Any = None,
+        verificacao_ttl: float = _VERIFICACAO_TTL,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         self.credentials = credentials
         self.repo = repo
         self.schema = schema
         self.client_factory = client_factory
+        # Checagem no Drive (apagada/lixeira), no máximo 1x a cada `verificacao_ttl` por
+        # usuário. Sem `drive`, não confere (fakes antigos).
+        self.drive = drive
+        self.verificacao_ttl = verificacao_ttl
+        self._monotonic = monotonic
+        self._verificado: dict[int, tuple[str, float]] = {}
         # Cache por usuário: mesmo token + mesma planilha → mesmos objetos.
         self._cache: dict[int, _Entry] = {}
         # Um lock por usuário evita abrir o cliente duas vezes em paralelo.
@@ -107,6 +128,11 @@ class UserSheets:
     def forget(self, t_id: int) -> None:
         """Descarta os objetos do usuário (usado no `/desconectar`)."""
         self._cache.pop(t_id, None)
+        self._verificado.pop(t_id, None)
+
+    async def verificar(self, t_id: int) -> None:
+        """Confere se a planilha do usuário está acessível (`SheetMissing` se não estiver)."""
+        await self._entry(t_id)
 
     async def append_pagamento(
         self,
@@ -162,6 +188,30 @@ class UserSheets:
             raise SheetMissing("planilha do usuário não existe mais") from exc
 
     async def _entry(self, t_id: int) -> _Entry:
+        """Objetos do usuário, depois de conferir no Drive que a planilha ainda existe."""
+        entry = await self._entry_em_cache(t_id)
+        await self._verificar_no_drive(t_id, entry.token, entry.sheet_id)
+        return entry
+
+    async def _verificar_no_drive(self, t_id: int, token: str, sheet_id: str) -> None:
+        """`SheetMissing` se a planilha foi apagada ou está na lixeira (resultado ok em cache)."""
+        if self.drive is None:
+            return
+        agora = self._monotonic()
+        anterior = self._verificado.get(t_id)
+        if anterior is not None and anterior[0] == sheet_id:
+            if agora - anterior[1] < self.verificacao_ttl:
+                return
+        estado = await self.drive.estado(token, sheet_id)
+        if estado in ("apagada", "lixeira"):
+            self._verificado.pop(t_id, None)
+            self._cache.pop(t_id, None)
+            logger.warning("Planilha do usuário %s inacessível no Drive (%s)", t_id, estado)
+            raise SheetMissing(f"planilha {estado}", motivo=estado)
+        if estado == "ok":
+            self._verificado[t_id] = (sheet_id, agora)
+
+    async def _entry_em_cache(self, t_id: int) -> _Entry:
         """Objetos do usuário, reaproveitados enquanto token e planilha não mudarem."""
         sheet_id = self.repo.get_sheet(t_id)
         if sheet_id is None:
