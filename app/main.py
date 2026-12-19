@@ -6,6 +6,8 @@ Specs: specs/tasks/T08-webhook-app.md e specs/tasks/T26-multiusuario-bot.md
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import logging
 import secrets
@@ -106,7 +108,7 @@ def _build_chat_parts(settings: Settings) -> tuple[Any, Any]:
 def _build_service_dono(settings: Settings) -> UpdateHandler:
     """Monta o BotService na planilha única de service account. Ver spec T08."""
     from app.bot import BotService
-    from app.payment import Pagamento
+    from app.movimentos import RegistroPendente
     from app.pending_store import PendingStore
     from app.queries import GastosRepository
     from app.read_agent import ReadAgent
@@ -127,7 +129,7 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
         base_url=settings.deepseek_base_url,
         timezone=settings.timezone,
     )
-    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
+    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=RegistroPendente)
     store.init()
     memory, chat_agent = _build_chat_parts(settings)
     return BotService(
@@ -150,7 +152,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     from app.annual_sheet import AnnualSheetCloner
     from app.bot import BotService
     from app.connect import ConnectService
-    from app.payment import Pagamento
+    from app.movimentos import RegistroPendente
     from app.pending_store import PendingStore
     from app.read_agent import ReadAgent
     from app.sheet_recovery import SheetRecovery
@@ -166,7 +168,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         base_url=settings.deepseek_base_url,
         timezone=settings.timezone,
     )
-    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
+    store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=RegistroPendente)
     store.init()
     idempotency = getattr(partes, "idempotency", None)
     recovery = SheetRecovery(telegram, partes.creator, partes.user_sheets, idempotency)
@@ -360,9 +362,14 @@ def create_app(
         handler = service if service is not None else build_service(settings, multiusuario)
         app.state.service = handler
         await _registrar_comandos(handler, settings.multiusuario_ativo)
+        lembrete = _iniciar_lembrete(settings, multiusuario, handler)
         try:
             yield
         finally:
+            if lembrete is not None:
+                lembrete.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await lembrete
             if service is None:
                 await _close_handler(handler)
             if login_telegram is not None:
@@ -410,6 +417,27 @@ def create_app(
         return {"ok": True}
 
     return app
+
+
+def _iniciar_lembrete(
+    settings: Settings, multiusuario: _Multiusuario | None, handler: Any
+) -> asyncio.Task[None] | None:
+    """Agendador do lembrete do dia 1 (T42), só no modo multiusuário com idempotência."""
+    telegram = getattr(handler, "telegram", None)
+    idempotency = getattr(multiusuario, "idempotency", None)
+    users = getattr(multiusuario, "users", None)
+    if telegram is None or idempotency is None or users is None:
+        return None
+    from app.lembrete import LembreteEntradas
+
+    lembrete = LembreteEntradas(
+        telegram,
+        users,
+        idempotency,
+        timezone=settings.timezone,
+        permitidos=settings.allowed_user_ids,
+    )
+    return asyncio.create_task(lembrete.rodar(), name="lembrete-dia-1")
 
 
 async def _registrar_comandos(handler: Any, multiusuario: bool) -> None:
