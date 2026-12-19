@@ -530,14 +530,18 @@ Para revogar o acesso do GitHub, apague essa linha do `authorized_keys`.
 ### Variáveis do app (`.env`) nos GitHub Secrets
 
 O `.env` do servidor é **gerado a cada deploy** a partir dos secrets do ambiente `producao`:
-cada secret vira uma linha `NOME=valor` (menos `DEPLOY_SSH_KEY` e `DEPLOY_KNOWN_HOSTS`).
-O `.env` anterior entra no backup e volta no rollback.
+para cada configuração do app (campos de `app/config.py:Settings`), o secret com o mesmo nome
+vira uma linha `NOME=valor`. O `.env` anterior entra no backup e volta no rollback.
+
+O workflow lista os nomes um a um, porque o GitHub segura o run (`action_required`) quando ele
+despeja todos os secrets de uma vez. O teste `tests/unit/test_deploy_env.py` falha se um campo
+novo do `Settings` não estiver no `deploy.yml`, e a task que cria a configuração já ajusta os dois.
 
 - **Adicionar ou mudar uma variável:** `gh secret set NOME --env producao` (ou Settings →
   Environments → producao) e depois rode o deploy (merge na `main` ou Actions → Deploy).
 - **Remover:** `gh secret delete NOME --env producao` e rode o deploy.
 - Secrets vazios não existem no GitHub: variável sem secret usa o padrão do app.
-- O deploy avisa (warning) quais variáveis do `.env.example` estão sem secret e falha se o
-  `TELEGRAM_BOT_TOKEN` não existir ou se algum valor tiver quebra de linha.
+- O deploy falha se o `TELEGRAM_BOT_TOKEN` não existir ou se algum valor tiver quebra de
+  linha; o log lista os nomes (nunca os valores) das variáveis gravadas.
 - **Não edite o `.env` direto no servidor:** o próximo deploy sobrescreve.
 
