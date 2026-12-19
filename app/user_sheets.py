@@ -52,6 +52,10 @@ class LayoutNaoSuportado(Exception):
     """Planilha conectada não segue nem o modelo anual nem o formato do schema."""
 
 
+class ModeloAnualNecessario(Exception):
+    """Entrada/investimento (T42) pedido numa planilha que não é o modelo anual."""
+
+
 def gspread_client(access_token: str) -> gspread.Client:
     """Cliente gspread autenticado com o access token do usuário (OAuth)."""
     return gspread.authorize(Credentials(token=access_token))
@@ -163,6 +167,34 @@ class UserSheets:
     async def ano(self, t_id: int) -> int | None:
         """Ano do modelo anual conectado (ou `None` no modelo antigo)."""
         return (await self._entry(t_id)).ano
+
+    async def layout(self, t_id: int) -> str:
+        """Layout da planilha conectada (`"anual"` ou `"flat"`)."""
+        return (await self._entry(t_id)).layout
+
+    async def append_entrada(self, t_id: int, entrada: Any, id_registro: str) -> bool:
+        """Grava uma entrada na aba do mês (só no modelo anual, T42)."""
+        return await self._run_anual(t_id, "append_entrada", entrada, id_registro)
+
+    async def somar_investimento(self, t_id: int, investimento: Any, id_registro: str) -> Any:
+        """Soma (ou cria) o local do investimento na aba do mês (só no modelo anual, T42)."""
+        return await self._run_anual(t_id, "somar_investimento", investimento, id_registro)
+
+    async def investimentos(self, t_id: int, mes: int) -> Any:
+        """Locais de "Quanto vou guardar/investir?" do mês (só no modelo anual, T42)."""
+        return await self._run_anual(t_id, "investimentos", mes)
+
+    async def resumo(self, t_id: int, mes: int) -> Any:
+        """Resumo do mês e total investido no ano; `None` fora do modelo anual (T42)."""
+        if (await self._entry(t_id)).layout != LAYOUT_ANUAL:
+            return None
+        return await self._run_sheet_operation(t_id, self.writer, "resumo", mes)
+
+    async def _run_anual(self, t_id: int, metodo: str, *args: Any) -> Any:
+        """Operação que só existe no modelo anual; no layout simples, `ModeloAnualNecessario`."""
+        if (await self._entry(t_id)).layout != LAYOUT_ANUAL:
+            raise ModeloAnualNecessario("entradas e investimentos exigem o modelo anual")
+        return await self._run_sheet_operation(t_id, self.writer, metodo, *args)
 
     async def append_parcelas(
         self,

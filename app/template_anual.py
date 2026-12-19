@@ -17,11 +17,13 @@ import time
 from calendar import monthrange
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from app.domain import Category, _normalize_key
+from app.domain import Category, _normalize_key, _strip_accents
+from app.numeros_br import ler_valor_br
 from app.payment import MetodoPagamento, calcular_parcelas
 from app.queries import ReadError, Registro, _parse_data, _parse_valor, _texto
 from app.sheet_schema import SheetSchema
@@ -64,6 +66,36 @@ ULTIMA_LINHA = 105
 FIXOS_LINHA_CABECALHO = 5
 FIXOS_PRIMEIRA_LINHA = 6
 FIXOS_ULTIMA_LINHA = 24
+
+# "Fontes de renda (entradas)" de cada aba mensal: G=Data, H=Descrição, I=Valor (T42).
+ENTRADAS_PRIMEIRA_LINHA = 5
+ENTRADAS_ULTIMA_LINHA = 15
+
+# "Quanto vou guardar/investir?" de cada aba mensal: G=Local, I=Valor (T42).
+INVESTIMENTOS_PRIMEIRA_LINHA = 20
+INVESTIMENTOS_ULTIMA_LINHA = 24
+
+# Resumo do mês (B9=Entradas, C9=Saídas, D9=Investido, E9=Saldo atual) e total investido no
+# ano (aba "Investimentos", O10). São fórmulas do modelo: o bot só lê.
+RESUMO_INTERVALO = "B9:E9"
+ABA_INVESTIMENTOS = "Investimentos"
+CELULA_TOTAL_INVESTIDO = "O10"
+
+# Nome de cada mês para as mensagens (1 = janeiro).
+MESES: dict[int, str] = {
+    1: "Janeiro",
+    2: "Fevereiro",
+    3: "Março",
+    4: "Abril",
+    5: "Maio",
+    6: "Junho",
+    7: "Julho",
+    8: "Agosto",
+    9: "Setembro",
+    10: "Outubro",
+    11: "Novembro",
+    12: "Dezembro",
+}
 
 # Quantos `id_gasto` o writer lembra (os mais antigos são descartados).
 _MAX_IDS_GRAVADOS = 1000
@@ -172,6 +204,203 @@ class ParcelasOutroAno(Exception):
     def ano_futuro(self) -> int | None:
         """Primeiro ano com parcelas fora da planilha atual (normalmente o seguinte)."""
         return self.anos_futuros[0] if self.anos_futuros else None
+
+
+class RegistroRecusado(Exception):
+    """Entrada/investimento que não pôde ser gravado por uma regra da planilha (nada gravado)."""
+
+
+class AreaCheia(RegistroRecusado):
+    """Não sobrou linha livre na área de entradas ou de investimentos do mês."""
+
+    def __init__(self, area: str, mes: int, locais: list[str] | None = None) -> None:
+        self.area = area  # "entradas" | "investimentos"
+        self.mes = mes
+        self.locais = list(locais or [])
+        super().__init__(f"área de {area} cheia em {ABAS.get(mes, mes)}")
+
+
+class DataOutroAno(RegistroRecusado):
+    """A data do registro é de outro ano que o da planilha conectada."""
+
+    def __init__(self, ano: int, ano_atual: int) -> None:
+        self.ano = ano
+        self.ano_atual = ano_atual
+        super().__init__(f"registro de {ano} na planilha de {ano_atual}")
+
+
+@dataclass(frozen=True)
+class LocalInvestimento:
+    """Uma linha preenchida de "Quanto vou guardar/investir?"."""
+
+    nome: str
+    valor: Decimal
+    linha: int
+
+
+@dataclass(frozen=True)
+class AreaInvestimentos:
+    """Locais já usados no mês e a primeira linha livre (ou `None` se a área está cheia)."""
+
+    locais: list[LocalInvestimento]
+    linha_livre: int | None
+
+    def nomes(self) -> list[str]:
+        return [local.nome for local in self.locais]
+
+    def do_local(self, nome: str) -> LocalInvestimento | None:
+        """Linha do local com exatamente este nome (já escolhido por `escolher_local`)."""
+        return next((local for local in self.locais if local.nome == nome), None)
+
+
+@dataclass(frozen=True)
+class ResultadoInvestimento:
+    """Como ficou o local depois da gravação: `total = anterior + valor` (em `Decimal`)."""
+
+    local: str
+    valor: Decimal
+    anterior: Decimal
+    total: Decimal
+    novo: bool
+
+
+@dataclass(frozen=True)
+class ResumoMes:
+    """Resumo do mês lido da planilha logo após uma gravação (T42)."""
+
+    mes: int
+    ano: int | None
+    entradas: Decimal
+    saidas: Decimal
+    investido: Decimal
+    saldo: Decimal
+    total_investido_ano: Decimal
+
+
+def normalizar_local(texto: object) -> str:
+    """Chave de comparação de locais: casefold, sem acentos e com espaços colapsados."""
+    return " ".join(_strip_accents(str(texto or "")).casefold().split())
+
+
+def escolher_local(sugerido: str, existentes: list[str]) -> str | None:
+    """Local existente igual ao `sugerido` (comparação normalizada), ou `None` se for novo.
+
+    A decisão é do código, não da IA: "tesouro  SELIC" e "Tesouro Selic" são o mesmo
+    local; "Tesouro" e "Tesouro Selic" não são.
+    """
+    chave = normalizar_local(sugerido)
+    if not chave:
+        return None
+    for existente in existentes:
+        if normalizar_local(existente) == chave:
+            return existente
+    return None
+
+
+def numero_da_celula(valor: Any) -> Decimal:
+    """Número de uma célula lida com `UNFORMATTED_VALUE`; vazia vale 0.
+
+    Texto só no padrão brasileiro; qualquer outra coisa dá `ValueError` (o bot não soma nem
+    mostra um valor que não entendeu).
+    """
+    if valor is None or (isinstance(valor, str) and not valor.strip()):
+        return Decimal(0)
+    if isinstance(valor, bool):
+        raise ValueError(f"célula com valor inválido: {valor!r}")
+    if isinstance(valor, int):
+        return Decimal(valor)
+    if isinstance(valor, float):
+        numero = Decimal(str(valor))
+    elif isinstance(valor, str):
+        numero = ler_valor_br(valor)
+    else:
+        raise ValueError(f"célula com valor inválido: {valor!r}")
+    if not numero.is_finite():
+        raise ValueError(f"célula com valor inválido: {valor!r}")
+    return numero
+
+
+def ler_investimentos(worksheet: Any) -> AreaInvestimentos:
+    """Lê `G20:I24` (UNFORMATTED_VALUE): locais preenchidos e a primeira linha livre."""
+    linhas = _ler_area(
+        worksheet,
+        f"G{INVESTIMENTOS_PRIMEIRA_LINHA}:I{INVESTIMENTOS_ULTIMA_LINHA}",
+        "falha ao ler a área de investimentos da planilha",
+    )
+    locais: list[LocalInvestimento] = []
+    livre: int | None = None
+    for indice in range(INVESTIMENTOS_ULTIMA_LINHA - INVESTIMENTOS_PRIMEIRA_LINHA + 1):
+        linha = linhas[indice] if indice < len(linhas) else []
+        numero = INVESTIMENTOS_PRIMEIRA_LINHA + indice
+        nome = _texto(_celula(linha, 0)).strip()
+        valor_bruto = _celula(linha, 2)
+        if not nome:
+            if livre is None and not _texto(valor_bruto).strip():
+                livre = numero
+            continue
+        try:
+            valor = numero_da_celula(valor_bruto)
+        except ValueError as exc:
+            raise SheetsError(f"valor ilegível em I{numero} ({nome!r})") from exc
+        locais.append(LocalInvestimento(nome=nome, valor=valor, linha=numero))
+    return AreaInvestimentos(locais=locais, linha_livre=livre)
+
+
+def ler_resumo(spreadsheet: Any, mes: int, ano: int | None) -> ResumoMes:
+    """Lê o resumo do mês e o total investido no ano numa chamada só (batchGet).
+
+    Células: aba do mês `B9:E9` (entradas, saídas, investido, saldo) e `Investimentos!O10`.
+    Qualquer falha vira `SheetsError` (o bot confirma sem o resumo).
+    """
+    aba = _aba_do_mes(mes)
+    intervalos = [
+        f"'{aba}'!{RESUMO_INTERVALO}",
+        f"'{ABA_INVESTIMENTOS}'!{CELULA_TOTAL_INVESTIDO}",
+    ]
+    try:
+        resposta = spreadsheet.values_batch_get(
+            intervalos, params={"valueRenderOption": "UNFORMATTED_VALUE"}
+        )
+        blocos = resposta.get("valueRanges") or []
+        mes_linha = _primeira_linha(blocos[0] if len(blocos) > 0 else {})
+        total_linha = _primeira_linha(blocos[1] if len(blocos) > 1 else {})
+        entradas, saidas, investido, saldo = (
+            numero_da_celula(_celula(mes_linha, i)) for i in range(4)
+        )
+        total = numero_da_celula(_celula(total_linha, 0))
+    except SheetsError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - resumo é best effort
+        raise SheetsError("falha ao ler o resumo do mês") from exc
+    return ResumoMes(
+        mes=mes,
+        ano=ano,
+        entradas=entradas,
+        saidas=saidas,
+        investido=investido,
+        saldo=saldo,
+        total_investido_ano=total,
+    )
+
+
+def _primeira_linha(bloco: Any) -> list[Any]:
+    valores = bloco.get("values") if isinstance(bloco, dict) else None
+    return list(valores[0]) if valores else []
+
+
+def _ler_area(worksheet: Any, intervalo: str, erro: str) -> list[list[Any]]:
+    """Valores crus de um intervalo (linhas vazias no fim podem vir omitidas)."""
+    try:
+        valores = worksheet.get(
+            intervalo,
+            value_render_option="UNFORMATTED_VALUE",
+            date_time_render_option="SERIAL_NUMBER",
+        )
+    except SheetsError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise SheetsError(erro) from exc
+    return [list(linha) for linha in valores]
 
 
 # Ano no título da planilha ("2026 - Minhas finanças 2026"): o último ano citado.
@@ -334,6 +563,115 @@ class TemplateAnualWriter:
                 if feitas is not None:
                     feitas.add(data_parcela)
         return True
+
+    def append_entrada(self, entrada: Any, id_gasto: str) -> bool:
+        """Grava a entrada na primeira linha livre de `G5:I15` da aba do mês (T42).
+
+        Idempotente por `id_gasto`; ``False`` se já estava gravada. Sem linha livre levanta
+        `AreaCheia` sem gravar nada.
+        """
+        self._conferir_ano(entrada.data)
+        with self._lock:
+            feitas = self._parcelas_do_id(id_gasto)
+            if entrada.data in feitas:
+                return False
+            worksheet = self._aba(entrada.data)
+            linhas = _ler_area(
+                worksheet,
+                f"G{ENTRADAS_PRIMEIRA_LINHA}:I{ENTRADAS_ULTIMA_LINHA}",
+                "falha ao ler a área de entradas da planilha",
+            )
+            linha = _primeira_linha_vazia(linhas, ENTRADAS_PRIMEIRA_LINHA, ENTRADAS_ULTIMA_LINHA)
+            if linha is None:
+                raise AreaCheia("entradas", entrada.data.month)
+            valores = _escape_formula_cells(
+                [entrada.data.isoformat(), entrada.descricao, float(entrada.valor)]
+            )
+            self._escrever(
+                worksheet,
+                [{"range": f"G{linha}:I{linha}", "values": [valores]}],
+                "falha ao gravar a entrada na planilha",
+            )
+            feitas.add(entrada.data)
+        return True
+
+    def investimentos(self, mes: int) -> AreaInvestimentos:
+        """Locais de "Quanto vou guardar/investir?" do mês (para a prévia e o prompt)."""
+        return ler_investimentos(self._aba(date(self.ano or date.today().year, mes, 1)))
+
+    def somar_investimento(self, investimento: Any, id_gasto: str) -> ResultadoInvestimento | None:
+        """Soma o valor no local do mês (ou usa a primeira linha livre de `G20:I24`).
+
+        A soma é feita aqui, em `Decimal` (valor lido da planilha + valor novo), e a célula I
+        da mesma linha é regravada. Local novo sem linha livre → `AreaCheia` (nada gravado).
+        Idempotente por `id_gasto`: ``None`` se já estava gravado.
+        """
+        self._conferir_ano(investimento.data)
+        with self._lock:
+            feitas = self._parcelas_do_id(id_gasto)
+            if investimento.data in feitas:
+                return None
+            worksheet = self._aba(investimento.data)
+            area = ler_investimentos(worksheet)
+            nome = escolher_local(investimento.local, area.nomes())
+            existente = area.do_local(nome) if nome is not None else None
+            if existente is not None:
+                total = existente.valor + investimento.valor
+                self._escrever(
+                    worksheet,
+                    [{"range": f"I{existente.linha}", "values": [[float(total)]]}],
+                    "falha ao gravar o investimento na planilha",
+                )
+                resultado = ResultadoInvestimento(
+                    local=existente.nome,
+                    valor=investimento.valor,
+                    anterior=existente.valor,
+                    total=total,
+                    novo=False,
+                )
+            else:
+                if area.linha_livre is None:
+                    raise AreaCheia("investimentos", investimento.data.month, area.nomes())
+                linha = area.linha_livre
+                self._escrever(
+                    worksheet,
+                    [
+                        {
+                            "range": f"G{linha}",
+                            "values": [_escape_formula_cells([investimento.local])],
+                        },
+                        {"range": f"I{linha}", "values": [[float(investimento.valor)]]},
+                    ],
+                    "falha ao gravar o investimento na planilha",
+                )
+                resultado = ResultadoInvestimento(
+                    local=investimento.local,
+                    valor=investimento.valor,
+                    anterior=Decimal(0),
+                    total=investimento.valor,
+                    novo=True,
+                )
+            feitas.add(investimento.data)
+        return resultado
+
+    def resumo(self, mes: int) -> ResumoMes:
+        """Resumo do mês e total investido no ano (lidos da planilha agora)."""
+        return ler_resumo(self.spreadsheet, mes, self.ano)
+
+    def _conferir_ano(self, data_registro: date) -> None:
+        """Entrada/investimento só vai para a planilha do mesmo ano."""
+        if self.ano is not None and data_registro.year != self.ano:
+            raise DataOutroAno(data_registro.year, self.ano)
+
+    @staticmethod
+    def _escrever(worksheet: Any, dados: list[dict[str, Any]], erro: str) -> None:
+        """`batch_update` com `USER_ENTERED`; falha da API vira `SheetsError`."""
+        try:
+            worksheet.batch_update(dados, value_input_option="USER_ENTERED")
+        except SheetsError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise SheetsError(erro) from exc
 
     def _parcelas_do_id(self, id_gasto: str) -> set[date]:
         """Datas das parcelas já gravadas do `id_gasto` (guarda só os ids mais recentes)."""
@@ -538,6 +876,15 @@ class TemplateAnualRepository:
 
 def _celula(linha: list[Any], indice: int) -> Any:
     return linha[indice] if indice < len(linha) else None
+
+
+def _primeira_linha_vazia(linhas: list[list[Any]], primeira: int, ultima: int) -> int | None:
+    """Primeira linha do intervalo sem nenhum valor (linhas omitidas no fim contam como vazias)."""
+    for indice in range(ultima - primeira + 1):
+        linha = linhas[indice] if indice < len(linhas) else []
+        if not any(_texto(celula).strip() for celula in linha):
+            return primeira + indice
+    return None
 
 
 def _parse_parcelas(valor: Any) -> int:
