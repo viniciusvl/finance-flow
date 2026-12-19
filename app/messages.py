@@ -205,3 +205,9 @@ MSG_ERRO_INESPERADO = (
 BOTAO_CONECTAR = "🔑 Conectar conta Google"
 BOTAO_ESCOLHER = "📂 Escolher planilha"
 BOTAO_PLANILHA = "📄 Abrir planilha"
+
+# --- Valor fora do padrão brasileiro mesmo depois da segunda tentativa da IA ---
+MSG_VALOR_NAO_INSERIDO = (
+    "Não foi possível inserir este gasto na sua planilha: não consegui entender o valor. "
+    "Mande de novo escrevendo o valor no padrão brasileiro, como <b>1.500,00</b> ou <b>32,90</b>."
+)

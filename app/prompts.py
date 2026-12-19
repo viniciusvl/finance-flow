@@ -209,3 +209,13 @@ faz contas nem responde com números: a aplicação calcula e formata a resposta
 use total_periodo com os filtros categoria e/ou metodo_pagamento.
 - Se nenhuma ferramenta servir para a pergunta, NÃO chame ferramenta.
 """
+
+
+# --- Segunda chance quando o valor vem fora do padrão brasileiro -------------------------------
+
+VALOR_FORA_DO_PADRAO_PROMPT = """\
+O campo "valor_compra" veio como {valor}, fora do padrão brasileiro. Responda de novo com o \
+MESMO objeto JSON completo, mudando só o "valor_compra": texto entre aspas no padrão \
+brasileiro, com ponto no milhar e vírgula nos centavos e sempre duas casas \
+(ex.: "32,90", "1.500,00", "12.345,67"). Responda SOMENTE com o JSON.\
+"""
