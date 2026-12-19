@@ -1,7 +1,8 @@
 """Orquestração do fluxo do bot (v2): mensagem → (STT) → roteador (Jev) →
-escrita (extração → confirmação → planilha) | leitura (consulta) | outro.
+escrita/entrada/investimento (extração → confirmação → planilha → resumo) | leitura
+(consulta) | outro.
 
-Spec: specs/tasks/T16-bot-flow-v2.md
+Specs: specs/tasks/T16-bot-flow-v2.md e specs/tasks/T42-entradas-investimentos-saldo.md
 """
 
 import asyncio
@@ -25,30 +26,41 @@ from app.messages import (
     BOTAO_CONECTAR,
     BOTAO_ESCOLHER,
     BOTAO_PLANILHA,
+    LINHA_ENTRADA,
+    LINHA_INVESTIMENTO_NOVO,
+    LINHA_INVESTIMENTO_SOMA,
     MSG_CALLBACK_CANCELLED,
     MSG_CALLBACK_CONFIRME_ANO,
     MSG_CALLBACK_CRIANDO,
     MSG_CALLBACK_DATA_OUTRO_ANO,
+    MSG_CALLBACK_NAO_GRAVADO,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
     MSG_CHAT_FALHOU,
     MSG_CONECTAR,
+    MSG_CONFIRME_REGISTRO,
     MSG_CORRECAO_CANCELADA,
     MSG_CORRECAO_FALHOU,
     MSG_CORRECAO_NAO_ENTENDI,
+    MSG_CORRECAO_REGISTRO,
     MSG_CRIANDO_PLANILHA,
     MSG_CRIAR_PLANILHA_ANO,
     MSG_CRIAR_PLANILHA_FALHA,
     MSG_DATA_OUTRO_ANO,
     MSG_DESCONECTADO,
+    MSG_ENTRADA_REGISTRADA,
+    MSG_ENTRADAS_CHEIO,
     MSG_ERRO_INESPERADO,
     MSG_ESCOLHER_PLANILHA,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
     MSG_HELP,
+    MSG_INVESTIMENTO_REGISTRADO,
+    MSG_INVESTIMENTOS_CHEIO,
     MSG_JA_CRIANDO,
     MSG_LEITURA_FAILED,
     MSG_NAO_CONECTADO,
+    MSG_NAO_E_REGISTRO,
     MSG_NOT_EXPENSE,
     MSG_NOT_OWNER,
     MSG_NOVA_CONVERSA,
@@ -64,7 +76,11 @@ from app.messages import (
     MSG_PLANILHA_FORMATO,
     MSG_PLANILHA_PRINCIPAL_ANO,
     MSG_PRECISA_CONECTAR,
+    MSG_PRECISA_MODELO,
     MSG_RECONECTAR,
+    MSG_REGISTRO_NAO_GRAVADO,
+    MSG_REGISTRO_OUTRO_ANO,
+    MSG_RESUMO_MES,
     MSG_ROUTER_FAILED,
     MSG_SAVE_FAILED,
     MSG_SAVED_HEADER,
@@ -73,15 +89,33 @@ from app.messages import (
     MSG_TRANSCRIPTION_FAILED,
     MSG_TROCAR_PLANILHA,
     MSG_UNAUTHORIZED,
+    MSG_VALOR_NAO_INSERIDO,
 )
+from app.movimentos import Entrada, Investimento
 from app.payment import MetodoPagamento, Pagamento
 from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
 from app.sheet_creator import sheet_url
 from app.sheets import SheetsError
 from app.telegram_api import confirmation_keyboard, link_keyboard, proximo_ano_keyboard
-from app.template_anual import ParcelasOutroAno, dividir_parcelas
-from app.user_sheets import LayoutNaoSuportado, SheetMissing, SheetNotCreated
+from app.template_anual import (
+    LAYOUT_ANUAL,
+    MESES,
+    AreaCheia,
+    DataOutroAno,
+    ParcelasOutroAno,
+    RegistroRecusado,
+    ResultadoInvestimento,
+    ResumoMes,
+    dividir_parcelas,
+    escolher_local,
+)
+from app.user_sheets import (
+    LayoutNaoSuportado,
+    ModeloAnualNecessario,
+    SheetMissing,
+    SheetNotCreated,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +217,85 @@ def format_registrado(pagamento: Pagamento) -> str:
     """Mensagem (HTML) após gravar o pagamento. Ver spec T16."""
     linhas = format_confirmacao(pagamento).split("\n")
     return "\n".join([MSG_SAVED_HEADER, *linhas[1:]])
+
+
+def _brl(valor: Any) -> str:
+    return format_valor("BRL", valor)
+
+
+def _linha_entrada(entrada: Entrada) -> str:
+    """ "💰 Entrada: Salário · R$ 5.000,00 · 05/01/2027" (descrição escapada para o HTML)."""
+    return LINHA_ENTRADA.format(
+        descricao=html.escape(entrada.descricao, quote=False),
+        valor=_brl(entrada.valor),
+        data=entrada.data.strftime("%d/%m/%Y"),
+    )
+
+
+def _linha_investimento(local: str, valor: Any, anterior: Any) -> str:
+    """Linha do investimento: soma no local existente ou local novo (`anterior is None`)."""
+    nome = html.escape(local, quote=False)
+    if anterior is None:
+        return LINHA_INVESTIMENTO_NOVO.format(local=nome, valor=_brl(valor))
+    return LINHA_INVESTIMENTO_SOMA.format(
+        local=nome, valor=_brl(valor), anterior=_brl(anterior), total=_brl(anterior + valor)
+    )
+
+
+def format_confirmacao_registro(registro: Any) -> str:
+    """Prévia (HTML) de qualquer registro pendente: gasto, entrada ou investimento."""
+    if isinstance(registro, Entrada):
+        return f"{MSG_CONFIRME_REGISTRO}\n{_linha_entrada(registro)}"
+    if isinstance(registro, Investimento):
+        linha = _linha_investimento(registro.local, registro.valor, registro.valor_anterior)
+        return f"{MSG_CONFIRME_REGISTRO}\n{linha}"
+    return format_confirmacao(registro)
+
+
+def format_registro_gravado(registro: Any, resultado: Any = None) -> str:
+    """Mensagem (HTML) depois de gravar o registro, sem o resumo.
+
+    Para o investimento, usa o que a gravação devolveu (soma feita com o valor lido da
+    planilha naquele momento); sem resultado (já estava gravado), usa a prévia.
+    """
+    if isinstance(registro, Entrada):
+        return f"{MSG_ENTRADA_REGISTRADA}\n{_linha_entrada(registro)}"
+    if isinstance(registro, Investimento):
+        if isinstance(resultado, ResultadoInvestimento):
+            anterior = None if resultado.novo else resultado.anterior
+            linha = _linha_investimento(resultado.local, resultado.valor, anterior)
+        else:
+            linha = _linha_investimento(registro.local, registro.valor, registro.valor_anterior)
+        return f"{MSG_INVESTIMENTO_REGISTRADO}\n{linha}"
+    return format_registrado(registro)
+
+
+def format_resumo(resumo: ResumoMes) -> str:
+    """Resumo do mês e total investido no ano (valores lidos da planilha)."""
+    return MSG_RESUMO_MES.format(
+        mes=MESES[resumo.mes],
+        entradas=_brl(resumo.entradas),
+        saidas=_brl(resumo.saidas),
+        investido=_brl(resumo.investido),
+        saldo=_brl(resumo.saldo),
+        ano=resumo.ano if resumo.ano is not None else "",
+        total_ano=_brl(resumo.total_investido_ano),
+    ).replace("Total investido em :", "Total investido no ano:")
+
+
+def mensagem_recusa(exc: Exception) -> str:
+    """Texto para um registro que a planilha recusou (nada foi gravado)."""
+    if isinstance(exc, AreaCheia):
+        mes = MESES.get(exc.mes, str(exc.mes))
+        if exc.area == "investimentos":
+            locais = ", ".join(html.escape(nome, quote=False) for nome in exc.locais)
+            return MSG_INVESTIMENTOS_CHEIO.format(mes=mes, locais=locais, local="o local novo")
+        return MSG_ENTRADAS_CHEIO.format(mes=mes)
+    if isinstance(exc, DataOutroAno):
+        return MSG_REGISTRO_OUTRO_ANO.format(ano=exc.ano, ano_atual=exc.ano_atual)
+    if isinstance(exc, ModeloAnualNecessario):
+        return MSG_PRECISA_MODELO
+    return MSG_REGISTRO_NAO_GRAVADO
 
 
 def _is_command(text: str) -> bool:
@@ -367,12 +480,27 @@ class BotService:
             pendente = self._pendente_do_chat(chat_id, user_id, recente=True)
             if pendente is not None:
                 rota = await self._rota_com_pendente(text)
-                if rota is None or rota.intencao is not Intencao.LEITURA:
+                if self._e_correcao(pendente, rota):
                     await self._tratar_correcao(
                         chat_id, user_id, text, pendente, self._recebido_em(message), message
                     )
                     return
         await self._process_text(chat_id, user_id, text, self._recebido_em(message), rota)
+
+    @staticmethod
+    def _e_correcao(pendente: Any, rota: Any) -> bool:
+        """A mensagem mexe no pendente (confirma/cancela/corrige) ou segue o fluxo normal?
+
+        Sem rota ("sim", "cancela" ou falha do roteador): mexe no pendente. Com um gasto
+        pendente, uma pergunta, uma entrada ou um investimento seguem o fluxo normal (T38/T42);
+        o resto é correção. Com uma entrada/investimento pendente, só "outro" fica com o
+        pendente (a correção por texto é só do gasto).
+        """
+        if rota is None:
+            return True
+        if isinstance(pendente.expense, (Entrada, Investimento)):
+            return rota.intencao is Intencao.OUTRO
+        return rota.intencao not in (Intencao.LEITURA, Intencao.ENTRADA, Intencao.INVESTIMENTO)
 
     async def _rota_com_pendente(self, text: str) -> Any:
         """Rota da mensagem enquanto há um pendente recente; `None` = tratar como correção.
@@ -462,6 +590,9 @@ class BotService:
         if chave in _CONFIRMAR:
             await self._confirmar_texto(chat_id, pendente, message.get("from") or {})
             return
+        if not isinstance(pendente.expense, Pagamento):
+            await self._responder(chat_id, MSG_CORRECAO_REGISTRO)
+            return
         resultado = await self._corrigir_com_llm(chat_id, text, pendente, recebido_em)
         if resultado is None:
             return
@@ -496,9 +627,14 @@ class BotService:
     async def _confirmar_texto(self, chat_id: int, pendente: Any, sender: dict[str, Any]) -> None:
         """Confirma o pendente quando a pessoa responde "sim"/"pode salvar" (T38)."""
         try:
-            await self._gravar(pendente, sender, pendente.id)
+            resultado = await self._gravar(pendente, sender, pendente.id)
         except ParcelasOutroAno as exc:
             await self._pedir_aprovacao_ano(chat_id, None, pendente.id, exc)
+            return
+        except (RegistroRecusado, ModeloAnualNecessario) as exc:
+            logger.info("Registro pendente recusado pela planilha: %s", exc)
+            self.store.delete(pendente.id)
+            await self._responder(chat_id, mensagem_recusa(exc))
             return
         except LayoutNaoSuportado:
             logger.exception("Planilha do usuário em formato não suportado")
@@ -518,7 +654,9 @@ class BotService:
             return
         self.store.delete(pendente.id)
         self._marcar_confirmado(pendente.id)
-        await self._responder(chat_id, format_registrado(pendente.expense))
+        await self._responder(
+            chat_id, await self._mensagem_gravado(pendente.user_id, pendente.expense, resultado)
+        )
 
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
         """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
@@ -733,6 +871,10 @@ class BotService:
         )
         if rota.intencao is Intencao.ESCRITA:
             await self._handle_escrita(chat_id, user_id, text, recebido_em)
+        elif rota.intencao is Intencao.ENTRADA:
+            await self._handle_entrada(chat_id, user_id, text, recebido_em)
+        elif rota.intencao is Intencao.INVESTIMENTO:
+            await self._handle_investimento(chat_id, user_id, text, recebido_em)
         elif self.chat_agent is not None:
             await self._handle_chat(chat_id, user_id, text, recebido_em, ctx)
         elif rota.intencao is Intencao.LEITURA:
@@ -804,6 +946,10 @@ class BotService:
             logger.exception("Falha ao extrair o pagamento")
             await self._responder(chat_id, MSG_EXTRACTION_FAILED)
             return
+        if resultado.erro == MSG_VALOR_NAO_INSERIDO:
+            # Mensagem fixa (com HTML): vai como está, sem escapar.
+            await self._responder(chat_id, MSG_VALOR_NAO_INSERIDO)
+            return
         if resultado.erro:
             await self._responder(
                 chat_id,
@@ -820,6 +966,146 @@ class BotService:
             format_confirmacao(pagamento),
             reply_markup=confirmation_keyboard(pending_id),
         )
+
+    async def _handle_entrada(
+        self, chat_id: int, user_id: int, text: str, recebido_em: datetime
+    ) -> None:
+        """Entrada de dinheiro (T42): exige o modelo anual; extrai e pede confirmação."""
+        if not await self._usa_modelo_anual(chat_id, user_id):
+            return
+        resultado = await self._extrair_movimento(
+            chat_id, self.extractor.extrair_entrada, text, recebido_em
+        )
+        if resultado is None:
+            return
+        await self._pedir_confirmacao(chat_id, user_id, resultado.registro)
+
+    async def _handle_investimento(
+        self, chat_id: int, user_id: int, text: str, recebido_em: datetime
+    ) -> None:
+        """Valor guardado/investido (T42): o local é decidido em código, não pela IA."""
+        if not await self._usa_modelo_anual(chat_id, user_id):
+            return
+        hoje = recebido_em.astimezone(ZoneInfo(self.timezone)).date()
+        try:
+            area = await self.sheets.investimentos(user_id, hoje.month)
+        except Exception as exc:  # noqa: BLE001 - falhas conhecidas viram mensagem
+            if not await self._avisar_falha_planilha(chat_id, exc):
+                raise
+            return
+        nomes = area.nomes()
+        resultado = await self._extrair_movimento(
+            chat_id, self.extractor.extrair_investimento, text, recebido_em, nomes
+        )
+        if resultado is None:
+            return
+        investimento = resultado.registro
+        existente = escolher_local(investimento.local, nomes)
+        if existente is not None:
+            local = area.do_local(existente)
+            investimento = investimento.model_copy(
+                update={
+                    "local": existente,
+                    "valor_anterior": local.valor if local is not None else None,
+                }
+            )
+        elif area.linha_livre is None:
+            locais = ", ".join(html.escape(nome, quote=False) for nome in nomes)
+            await self._responder(
+                chat_id,
+                MSG_INVESTIMENTOS_CHEIO.format(
+                    mes=MESES[hoje.month],
+                    locais=locais,
+                    local=html.escape(investimento.local, quote=False),
+                ),
+            )
+            return
+        await self._pedir_confirmacao(chat_id, user_id, investimento)
+
+    async def _extrair_movimento(
+        self, chat_id: int, extrair: Callable[..., Awaitable[Any]], *args: Any
+    ) -> Any:
+        """Chama o extrator de entrada/investimento; erro ou pergunta viram resposta e `None`."""
+        try:
+            resultado = await extrair(*args)
+        except ExtractionError:
+            logger.exception("Falha ao extrair a entrada/investimento")
+            await self._responder(chat_id, MSG_EXTRACTION_FAILED)
+            return None
+        if resultado.erro == MSG_VALOR_NAO_INSERIDO:
+            await self._responder(chat_id, MSG_VALOR_NAO_INSERIDO)
+            return None
+        if resultado.erro:
+            motivo = html.escape(str(resultado.erro), quote=False)
+            await self._responder(chat_id, MSG_NAO_E_REGISTRO.format(reason=motivo))
+            return None
+        if resultado.pergunta or resultado.registro is None:
+            await self._responder(chat_id, resultado.pergunta or MSG_EXTRACTION_FAILED)
+            return None
+        return resultado
+
+    async def _pedir_confirmacao(self, chat_id: int, user_id: int, registro: Any) -> None:
+        """Guarda o registro como pendente e mostra a prévia com ✅ Confirmar / ❌ Cancelar."""
+        pending_id = self.store.save(chat_id, user_id, registro)
+        await self._responder(
+            chat_id,
+            format_confirmacao_registro(registro),
+            reply_markup=confirmation_keyboard(pending_id),
+        )
+
+    async def _usa_modelo_anual(self, chat_id: int, user_id: int) -> bool:
+        """True se a planilha é o modelo anual; senão responde o que falta (T42)."""
+        if self.sheets is None:
+            await self._responder(chat_id, MSG_PRECISA_MODELO)
+            return False
+        try:
+            layout = await self.sheets.layout(user_id)
+        except Exception as exc:  # noqa: BLE001 - falhas conhecidas viram mensagem
+            if not await self._avisar_falha_planilha(chat_id, exc):
+                raise
+            return False
+        if layout != LAYOUT_ANUAL:
+            await self._responder(chat_id, MSG_PRECISA_MODELO)
+            return False
+        return True
+
+    async def _avisar_falha_planilha(self, chat_id: int, exc: Exception) -> bool:
+        """Responde as falhas conhecidas da planilha; `False` se `exc` não é uma delas."""
+        if isinstance(exc, LayoutNaoSuportado):
+            logger.warning("Planilha do usuário em formato não suportado")
+            await self._responder(chat_id, MSG_PLANILHA_FORMATO)
+        elif isinstance(exc, SheetMissing):
+            logger.warning("Planilha do usuário não existe mais")
+            await self.recovery.avisar(chat_id)
+        elif isinstance(exc, (SheetNotCreated, ReconnectRequired)):
+            logger.warning("Usuário sem planilha ou sem acesso ao Google")
+            await self._responder(chat_id, MSG_PRECISA_CONECTAR)
+        elif isinstance(exc, ModeloAnualNecessario):
+            await self._responder(chat_id, MSG_PRECISA_MODELO)
+        elif isinstance(exc, (SheetsError, ReadError)):
+            logger.exception("Falha ao ler a planilha")
+            await self._responder(chat_id, MSG_LEITURA_FAILED)
+        else:
+            return False
+        return True
+
+    async def _mensagem_gravado(self, user_id: int, registro: Any, resultado: Any = None) -> str:
+        """Mensagem de sucesso com o resumo do mês (só no modelo anual, T42)."""
+        texto = format_registro_gravado(registro, resultado)
+        resumo = await self._resumo(user_id, registro.data.month)
+        return f"{texto}\n\n{resumo}" if resumo else texto
+
+    async def _resumo(self, user_id: int, mes: int) -> str | None:
+        """Resumo do mês lido logo após a gravação; falha só gera aviso (sem resumo)."""
+        ler = getattr(self.sheets, "resumo", None) if self.sheets is not None else None
+        if ler is None:
+            return None
+        try:
+            resumo = await ler(user_id, mes)
+            return None if resumo is None else format_resumo(resumo)
+        except Exception:  # noqa: BLE001 - o resumo é acessório: confirma sem ele
+            logger.warning("Falha ao ler o resumo do mês %s do usuário %s", mes, user_id)
+            return None
 
     async def _handle_chat(
         self,
@@ -965,12 +1251,20 @@ class BotService:
         sender: dict[str, Any],
     ) -> None:
         """Grava o pendente confirmado; em falha da planilha, mantém para nova tentativa."""
-        pagamento = pendente.expense
+        registro = pendente.expense
         try:
-            await self._gravar(pendente, sender, pending_id)
+            resultado = await self._gravar(pendente, sender, pending_id)
         except ParcelasOutroAno as exc:
             resposta = await self._pedir_aprovacao_ano(chat_id, message_id, pending_id, exc)
             await self.telegram.answer_callback_query(callback_id, resposta)
+            return
+        except (RegistroRecusado, ModeloAnualNecessario) as exc:
+            logger.info("Registro pendente recusado pela planilha: %s", exc)
+            self.store.delete(pending_id)
+            texto = mensagem_recusa(exc)
+            await self.telegram.edit_message_text(chat_id, message_id, texto)
+            await self._lembrar(chat_id, "assistant", texto)
+            await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_NAO_GRAVADO)
             return
         except SheetMissing:
             logger.exception("Planilha do usuário não existe mais")
@@ -988,7 +1282,7 @@ class BotService:
             return
         self.store.delete(pending_id)
         self._marcar_confirmado(pending_id)
-        registrado = format_registrado(pagamento)
+        registrado = await self._mensagem_gravado(pendente.user_id, registro, resultado)
         await self.telegram.edit_message_text(chat_id, message_id, registrado)
         await self._lembrar(chat_id, "assistant", registrado)
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
@@ -1134,15 +1428,29 @@ class BotService:
             )
         if principal is not None:
             texto += "\n\n" + MSG_PLANILHA_PRINCIPAL_ANO.format(ano=principal)
+        elif pagamento.data.year == ano_atual:
+            # Resumo da planilha principal (ainda a de `ano_atual`), como nos outros registros.
+            resumo = await self._resumo(pendente.user_id, pagamento.data.month)
+            if resumo:
+                texto += "\n\n" + resumo
         await self.telegram.edit_message_text(chat_id, message_id, texto)
         await self._lembrar(chat_id, "assistant", texto)
 
-    async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:
+    async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> Any:
         """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono).
 
-        Os writers são idempotentes por `pending_id`: ``False`` quer dizer que este mesmo
-        pendente já estava gravado (toque repetido), então o registro segue confirmado.
+        Os writers são idempotentes por `pending_id`: ``False``/``None`` quer dizer que este
+        mesmo pendente já estava gravado (toque repetido), então o registro segue confirmado.
+        Entrada e investimento (T42) só existem no modelo anual. Devolve o que o writer
+        devolveu (no investimento, como ficou o local).
         """
+        registro = pendente.expense
+        if isinstance(registro, (Entrada, Investimento)):
+            if self.sheets is None:
+                raise ModeloAnualNecessario("modo dono usa a planilha simples")
+            if isinstance(registro, Entrada):
+                return await self.sheets.append_entrada(pendente.user_id, registro, pending_id)
+            return await self.sheets.somar_investimento(pendente.user_id, registro, pending_id)
         if self.sheets is not None:
             gravou = await self.sheets.append_pagamento(
                 pendente.user_id,
@@ -1161,6 +1469,7 @@ class BotService:
             )
         if gravou is False:
             logger.info("Pendente %s já estava gravado na planilha; nada a gravar", pending_id)
+        return gravou
 
     def _purgar_confirmados(self, agora: datetime) -> None:
         """Descarta os ids confirmados há mais de ``CONFIRMADOS_TTL``."""
