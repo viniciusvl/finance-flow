@@ -238,6 +238,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
     from app.sheet_creator import SheetCreator
     from app.sheet_picker import SheetPickerService
     from app.sheet_schema import SheetSchema
+    from app.sheet_template import TemplateSource
     from app.user_sheets import UserSheets
     from app.users import UserRepository
 
@@ -266,7 +267,15 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         sessions=sessions,
         oauth=oauth,
         credentials=credentials,
-        creator=SheetCreator(credentials, users, schema, settings.timezone),
+        creator=SheetCreator(
+            credentials,
+            users,
+            schema,
+            settings.timezone,
+            template=TemplateSource(settings.sheet_template_id)
+            if settings.sheet_template_id
+            else None,
+        ),
         user_sheets=user_sheets,
         picker=picker,
     )

@@ -35,7 +35,11 @@ log "backup do código atual em $BACKUP"
 sudo tar czf "$BACKUP" --exclude="$(basename "$APP_DIR")/data" -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
 
 log "extraindo a versão nova"
-sudo tar xf "$TARBALL" -C "$APP_DIR" --exclude=.env --exclude='data/*' --exclude='secrets/*'
+# data/ e secrets/ ficam de fora por inteiro (o banco e as credenciais são do servidor) e os
+# arquivos não herdam o dono do pacote (root): extrair data/ como root deixava o banco
+# somente leitura para o container (usuário app, uid 1000).
+sudo tar xf "$TARBALL" -C "$APP_DIR" --no-same-owner --anchored \
+  --exclude=.env --exclude=data --exclude=secrets
 rm -f "$TARBALL"
 
 if [ -n "$ENV_FILE" ]; then
@@ -43,6 +47,10 @@ if [ -n "$ENV_FILE" ]; then
   sudo install -m 600 -o "$(id -un)" -g "$(id -gn)" "$ENV_FILE" "$APP_DIR/.env"
   rm -f "$ENV_FILE"
 fi
+
+# O container roda como `app` (uid 1000) e precisa escrever no banco.
+sudo mkdir -p "$APP_DIR/data"
+sudo chown -R 1000:1000 "$APP_DIR/data"
 
 log "rebuild do container"
 cd "$APP_DIR"

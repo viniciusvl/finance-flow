@@ -16,7 +16,13 @@ from app.google_oauth import (
     TokenResult,
     code_challenge,
 )
-from app.messages import MSG_CONEXAO_CANCELADA, MSG_CONTA_RECONECTADA, MSG_PLANILHA_CRIADA
+from app.messages import (
+    MSG_CONEXAO_CANCELADA,
+    MSG_CONTA_RECONECTADA,
+    MSG_CRIANDO_PLANILHA,
+    MSG_PLANILHA_CRIADA,
+    MSG_PLANILHA_FALHA_CRIAR,
+)
 from app.oauth_state import OAuthStateStore
 from app.setup_session import SessionInfo, SetupSessionStore
 from app.sheet_creator import sheet_url
@@ -278,7 +284,11 @@ def test_criar_planilha(ctx):
     assert r.status_code == 200
     assert sheet_url("NEW1") in r.text
     assert ctx.creator.calls == [5]
-    assert ctx.avisos == [(5, MSG_PLANILHA_CRIADA.format(url=sheet_url("NEW1")))]
+    # T41: avisa que está criando e depois o resultado (a pessoa nunca fica sem resposta).
+    assert ctx.avisos == [
+        (5, MSG_CRIANDO_PLANILHA),
+        (5, MSG_PLANILHA_CRIADA.format(url=sheet_url("NEW1"))),
+    ]
     assert_headers(r)
 
 
@@ -299,7 +309,7 @@ def test_criar_falha_temporaria_oferece_nova_tentativa(ctx):
     novo = r.text.split('name="s" value="')[1].split('"')[0]
     assert novo != token
     assert ctx.sessions.peek(novo).t_id == 5
-    assert ctx.avisos == []
+    assert ctx.avisos == [(5, MSG_CRIANDO_PLANILHA), (5, MSG_PLANILHA_FALHA_CRIAR)]
 
 
 def test_criar_sem_acesso_pede_conectar(ctx):
