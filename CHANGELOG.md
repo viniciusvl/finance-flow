@@ -2,6 +2,8 @@
 
 ## Não lançado (develop)
 
+## 0.5.0 — 2026-12-19
+
 - **Planilha apagada ou na lixeira**: o bot confere no Google Drive se a planilha ainda existe
   e não está na lixeira. Se sumiu, explica que dá para restaurá-la pela lixeira do Drive ou
   oferece criar uma nova, inclusive em `/planilha` e `/criar_planilha` (sem link morto).
@@ -28,6 +30,8 @@
   erro e pede de novo. Se errar outra vez, avisa que não foi possível inserir o gasto na planilha.
 - **Botões nos links**: as mensagens com link vêm com um botão para abrir, e o link de
   `/usar_planilha` e `/trocar_planilha` agora tem o domínio completo.
+
+## 0.4.0 — 2026-12-19
 
 - **Planilha criada a partir do modelo** (T41): "criar planilha" gera uma cópia fiel da
   planilha modelo (`SHEET_TEMPLATE_ID`), com as áreas de preenchimento limpas. O nome segue o
