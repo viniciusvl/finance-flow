@@ -23,6 +23,7 @@ from app.extractor import (
     ExtractionError,
 )
 from app.messages import MSG_PERGUNTA_PARCELAS, MSG_PERGUNTA_VALOR
+from app.numeros_br import valor_do_modelo
 from app.payment import MetodoPagamento, Pagamento, normalizar_metodo
 from app.prompts import CORRECTION_SYSTEM_PROMPT, PAYMENT_EXTRACTION_SYSTEM_PROMPT
 from app.sheet_schema import SheetSchema
@@ -137,6 +138,8 @@ class PaymentExtractor:
 
         if not data.get("is_pagamento"):
             return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
+        if not self._validar_valor(data):
+            return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
 
         return self._resultado(data, texto, local)
 
@@ -167,6 +170,8 @@ class PaymentExtractor:
             return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
         if not data.get("is_pagamento"):
             return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
+        if not self._validar_valor(data):
+            return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
         return self._resultado(
             self._completar_com_atual(data, atual), atual.texto_original or texto, local
         )
@@ -201,6 +206,19 @@ class PaymentExtractor:
             return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
 
         return ResultadoExtracao(pagamento=pagamento)
+
+    @staticmethod
+    def _validar_valor(data: dict[str, Any]) -> bool:
+        """Troca o `valor_compra` do modelo pelo `Decimal` lido no padrão brasileiro.
+
+        Validação sem IA (Babel): `False` se o modelo fugiu do padrão ("1.5", 1500).
+        """
+        try:
+            data["valor_compra"] = valor_do_modelo(data.get("valor_compra"))
+        except ValueError:
+            logger.warning("Valor fora do padrão brasileiro na resposta do modelo")
+            return False
+        return True
 
     @staticmethod
     def _completar_com_atual(data: dict[str, Any], atual: Any) -> dict[str, Any]:

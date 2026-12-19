@@ -9,3 +9,4 @@ gspread>=6.1
 google-auth>=2.30
 cryptography>=43
 pyyaml>=6.0
+babel>=2.16

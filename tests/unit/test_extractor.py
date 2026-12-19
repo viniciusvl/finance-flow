@@ -111,7 +111,7 @@ async def test_not_expense_without_reason_uses_default():
 def _expense_payload(**overrides) -> str:
     data = {
         "is_expense": True,
-        "amount": 35,
+        "amount": "35,00",
         "currency": "BRL",
         "category": "alimentação",
         "description": "almoço",

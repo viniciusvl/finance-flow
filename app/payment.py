@@ -9,7 +9,7 @@ from datetime import date, time
 from decimal import ROUND_DOWN, Decimal
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, field_serializer, field_validator, model_validator
 
 from app.domain import (
     Category,
@@ -20,6 +20,7 @@ from app.domain import (
     _parse_amount,
     _strip_accents,
 )
+from app.numeros_br import escrever_valor_br
 
 
 class MetodoPagamento(StrEnum):
@@ -156,6 +157,11 @@ class Pagamento(BaseModel):
     @classmethod
     def _validar_valor_compra(cls, value: object) -> Decimal:
         return _parse_amount(value)
+
+    @field_serializer("valor_compra", when_used="json")
+    def _valor_compra_br(self, value: Decimal) -> str:
+        """No JSON (gasto pendente e prompt de correção) o valor vai no padrão brasileiro."""
+        return escrever_valor_br(value)
 
     @field_validator("descricao", mode="before")
     @classmethod

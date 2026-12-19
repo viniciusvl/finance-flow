@@ -36,7 +36,7 @@ def make(**overrides):
     ("raw", "expected"),
     [
         (Decimal("35.5"), Decimal("35.50")),
-        ("12.345", Decimal("12.35")),
+        ("12,345", Decimal("12.35")),
         ("35,50", Decimal("35.50")),
         (" 1.234,56 ", Decimal("1234.56")),
         (80, Decimal("80.00")),

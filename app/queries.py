@@ -5,7 +5,6 @@ Spec: specs/tasks/T15-read-path.md
 
 import logging
 import math
-import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -14,6 +13,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 from app.messages import MSG_NENHUM_GASTO
+from app.numeros_br import escrever_valor_br, ler_valor_br
 from app.payment import calcular_parcelas
 from app.sheet_schema import SheetSchema
 
@@ -60,16 +60,8 @@ def _parse_valor(valor: Any) -> Decimal:
     elif isinstance(valor, float):
         amount = Decimal(str(valor))
     elif isinstance(valor, str):
-        texto = re.sub(r"[^\d,.\-]", "", valor)
-        if not texto:
-            raise ValueError(f"valor inválido: {valor!r}")
-        if "," in texto:
-            # Formato pt-BR: "." separa milhar e "," separa decimal.
-            texto = texto.replace(".", "").replace(",", ".")
-        try:
-            amount = Decimal(texto)
-        except InvalidOperation as exc:
-            raise ValueError(f"valor inválido: {valor!r}") from exc
+        # Célula com texto: só o padrão brasileiro ("R$ 1.500,00"), validado pelo Babel.
+        amount = ler_valor_br(valor)
     else:
         raise ValueError(f"valor inválido: {valor!r}")
 
@@ -147,7 +139,7 @@ def _texto(valor: Any, padrao: str = "") -> str:
 def format_valor(moeda: str, valor: Decimal) -> str:
     """BRL → "R$ 1.234,56"; USD → "US$ 1.234,56"; EUR → "€ 1.234,56"; outras → "XXX 1.234,56"."""
     valor = valor.quantize(_CENTAVOS, rounding=ROUND_HALF_UP)
-    numero = f"{valor:,.2f}".replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+    numero = escrever_valor_br(valor)
     return f"{_PREFIXOS_MOEDA.get(moeda, f'{moeda} ')}{numero}"
 
 
