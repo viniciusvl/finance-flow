@@ -5,6 +5,8 @@
 - **Valores só no padrão brasileiro**: a IA escreve os valores como "1.500,00", e uma
   validação sem IA (biblioteca Babel, `pt_BR` estrito) recusa qualquer outro formato. "1.500"
   agora é sempre mil e quinhentos, e nunca R$ 1,50.
+- **Segunda chance para a IA**: se o valor vier fora do padrão brasileiro, o bot devolve à IA o
+  erro e pede de novo. Se errar outra vez, avisa que não foi possível inserir o gasto na planilha.
 - **Botões nos links**: as mensagens com link vêm com um botão para abrir, e o link de
   `/usar_planilha` e `/trocar_planilha` agora tem o domínio completo.
 
