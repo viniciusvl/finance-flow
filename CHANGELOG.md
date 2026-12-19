@@ -2,6 +2,10 @@
 
 ## Não lançado (develop)
 
+- **`/conectar_google` e link de login único** (T40, #119): o comando de login com o Google
+  agora é `/conectar_google` (`/conectar-google`, `/google` e `/conectar` continuam como
+  apelidos). Cada link novo invalida os anteriores da mesma pessoa; a mensagem avisa que o link
+  vale 10 minutos e a página "Link expirado" explica que ele pode ter sido substituído.
 - **Virada de ano** (T39): compra com parcelas em outro ano pede aprovação e o bot cria a
   planilha do ano seguinte (cópia do modelo, tabelas limpas) e grava as parcelas em cada
   arquivo. `/criar_planilha` também cria a cópia do ano seguinte no modelo anual.

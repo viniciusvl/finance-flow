@@ -19,7 +19,7 @@ class Comando:
 # Menu do modo multiusuário: conectar o Google, criar/ver a planilha e conversar.
 COMANDOS_MULTIUSUARIO: tuple[Comando, ...] = (
     Comando("start", "Começar e ver como funciona"),
-    Comando("google", "Conectar a sua conta Google"),
+    Comando("conectar_google", "Conectar a sua conta Google"),
     Comando("criar_planilha", "Criar a sua planilha de gastos"),
     Comando("usar_planilha", "Usar uma planilha que já tenho"),
     Comando("trocar_planilha", "Trocar de planilha"),

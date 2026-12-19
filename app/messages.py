@@ -7,7 +7,7 @@ MSG_HELP = (
     "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
-    "Comandos: /google (ou /conectar) para ligar a sua planilha do Google, /criar_planilha "
+    "Comandos: /conectar_google para ligar a sua conta Google, /criar_planilha "
     "para criar a planilha, /usar_planilha ou /trocar_planilha para escolher uma que você já "
     "tem, /planilha para ver o link dela, /desconectar para desligar a sua conta e /novo para "
     "começar uma conversa nova."
@@ -58,7 +58,7 @@ MSG_CONTA_RECONECTADA = (
     "pode seguir mandando seus gastos."
 )
 MSG_CONEXAO_CANCELADA = (
-    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar para tentar de novo."
+    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar_google para tentar de novo."
 )
 
 # --- Planilha excluída (T29) ---
@@ -77,7 +77,7 @@ MSG_PLANILHA_NAO_RECRIADA = (
     "Tudo bem, não criei uma planilha nova. Quando você me mandar um gasto, eu pergunto de novo."
 )
 MSG_RECONECTAR = (
-    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar para entrar de novo."
+    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar_google para entrar de novo."
 )
 MSG_CALLBACK_PLANILHA_CRIADA = "Planilha criada!"
 MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes."
@@ -85,20 +85,21 @@ MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente d
 # --- Comandos do modo multiusuário (T26) ---
 MSG_CONECTAR = (
     "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
-    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}"
+    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}\n\n"
+    "⏳ O link vale por 10 minutos e só o mais recente funciona: se pedir outro, use o novo."
 )
 MSG_DESCONECTADO = (
     "✅ <b>Conta desconectada.</b>\n\n"
     "Apaguei os acessos guardados aqui. A sua planilha no Google <b>não</b> foi apagada. "
-    "Quando quiser, envie /conectar para ligar de novo."
+    "Quando quiser, envie /conectar_google para ligar de novo."
 )
 MSG_NAO_CONECTADO = (
-    "🤔 Você ainda não tem uma conta conectada. Envie /conectar para ligar a sua planilha."
+    "🤔 Você ainda não tem uma conta conectada. Envie /conectar_google para ligar a sua planilha."
 )
 MSG_SUA_PLANILHA = "📄 Esta é a sua planilha de gastos:\n{url}"
 MSG_PRECISA_CONECTAR = (
     "🔑 Você precisa conectar a sua conta Google para eu gravar e consultar seus gastos. "
-    "Envie /conectar para começar."
+    "Envie /conectar_google para começar."
 )
 
 # --- Agente conversacional (T32) ---
@@ -117,7 +118,7 @@ MSG_CHAT_SEM_CALCULO = (
 MSG_ONBOARDING = (
     "Olá! Para continuar, você precisa conectar sua conta Google para eu acessar ou criar "
     "sua planilha de gastos.\n\n"
-    "Para isso, digite o comando /google.\n"
+    "Para isso, digite o comando /conectar_google.\n"
     "Depois que logar com o Google, digite /criar_planilha e então conseguirei fazer "
     "modificações por lá!"
 )

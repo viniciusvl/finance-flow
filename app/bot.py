@@ -76,9 +76,11 @@ logger = logging.getLogger(__name__)
 # Comandos aceitos no modo dono (o sufixo ``@NomeDoBot`` é ignorado).
 _COMANDOS = frozenset({"/start", "/help"})
 
-# Apelidos aceitos no modo multiusuário (T35): nomes antigos e variantes.
+# Apelidos aceitos no modo multiusuário (T35/T40): nomes antigos e variantes com hífen.
 _APELIDOS = {
-    "/conectar": "/google",
+    "/conectar-google": "/conectar_google",
+    "/google": "/conectar_google",
+    "/conectar": "/conectar_google",
     "/criar-planilha": "/criar_planilha",
     "/usar-planilha": "/usar_planilha",
     "/trocar-planilha": "/trocar_planilha",
@@ -450,7 +452,7 @@ class BotService:
     async def _handle_command(self, chat_id: int, user_id: int, comando: str) -> None:
         """Responde aos comandos do modo multiusuário; desconhecido mostra a ajuda."""
         comando = _APELIDOS.get(comando, comando)
-        if comando == "/google":
+        if comando == "/conectar_google":
             url = await self.connect.link(user_id)
             await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
         elif comando == "/criar_planilha":

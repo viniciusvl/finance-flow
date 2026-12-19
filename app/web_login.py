@@ -110,8 +110,9 @@ def _redirect(url: str, status_code: int) -> RedirectResponse:
 def _link_expirado() -> HTMLResponse:
     return _page(
         "Link expirado",
-        "<p>Este link expirou ou já foi usado.</p>"
-        "<p>Envie <code>/conectar</code> no Telegram para gerar um novo.</p>",
+        "<p>Este link venceu, já foi usado ou foi substituído por um link mais novo "
+        "(só o último link que você pediu funciona).</p>"
+        "<p>Envie <code>/conectar_google</code> no Telegram para gerar um novo.</p>",
         400,
     )
 
@@ -241,7 +242,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Conexão cancelada",
                 "<p>Você cancelou a conexão com o Google.</p>"
-                "<p>Envie <code>/conectar</code> no Telegram quando quiser tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> no Telegram quando quiser tentar "
+                "de novo.</p>",
                 200,
             )
 
@@ -256,7 +258,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 "Permissão necessária",
                 "<p>Para criar a planilha, é preciso dar permissão de acesso aos arquivos "
                 "do seu Google Drive.</p>"
-                "<p>Envie <code>/conectar</code> e aceite essa permissão.</p>",
+                "<p>Envie <code>/conectar_google</code> e aceite essa permissão.</p>",
                 400,
             )
         except OAuthTemporaryError:
@@ -264,7 +266,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Tente novamente",
                 "<p>O Google está indisponível agora.</p>"
-                "<p>Tente novamente em instantes enviando <code>/conectar</code>.</p>",
+                "<p>Tente novamente em instantes enviando <code>/conectar_google</code>.</p>",
                 503,
             )
         except OAuthError:
@@ -272,7 +274,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Não foi possível concluir o login",
                 "<p>Não foi possível concluir o login com o Google.</p>"
-                "<p>Envie <code>/conectar</code> para tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> para tentar de novo.</p>",
                 400,
             )
 
@@ -281,7 +283,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Não foi possível concluir o login",
                 "<p>Não foi possível concluir o login com o Google.</p>"
-                "<p>Envie <code>/conectar</code> para tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> para tentar de novo.</p>",
                 400,
             )
 
@@ -383,8 +385,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Precisa conectar de novo",
                 "<p>O Google não autorizou mais o acesso.</p>"
-                "<p>Envie <code>/conectar</code> no Telegram para conectar a conta de novo e "
-                "depois abra o link que eu enviar.</p>",
+                "<p>Envie <code>/conectar_google</code> no Telegram para conectar a conta "
+                "de novo e depois abra o link que eu enviar.</p>",
                 400,
             )
         except (SheetsError, OAuthTemporaryError):
