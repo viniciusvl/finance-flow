@@ -2,6 +2,8 @@
 
 ## Não lançado (develop)
 
+## 0.5.0 — 2026-12-19
+
 - **Planilha apagada ou na lixeira**: o bot confere no Google Drive se a planilha ainda existe
   e não está na lixeira. Se sumiu, explica que dá para restaurá-la pela lixeira do Drive ou
   oferece criar uma nova, inclusive em `/planilha` e `/criar_planilha` (sem link morto).
