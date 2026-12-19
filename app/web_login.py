@@ -23,10 +23,13 @@ from app.google_oauth import (
     TokenResult,
     code_challenge,
 )
+from app.idempotency import CONCLUIDO, IdempotencyStore, Reserva
 from app.messages import (
+    BOTAO_PLANILHA,
     MSG_CONEXAO_CANCELADA,
     MSG_CONTA_RECONECTADA,
     MSG_CRIANDO_PLANILHA,
+    MSG_JA_CRIANDO,
     MSG_PLANILHA_CONECTADA,
     MSG_PLANILHA_CRIADA,
     MSG_PLANILHA_FALHA_CRIAR,
@@ -35,6 +38,7 @@ from app.oauth_state import OAuthStateStore
 from app.setup_session import SetupSessionStore
 from app.sheet_creator import sheet_url
 from app.sheet_picker import SheetInvalida, extrair_sheet_id
+from app.telegram_api import link_keyboard
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -82,6 +86,10 @@ class LoginDeps:
     google_client_id: str = ""
     google_api_key: str = ""
     google_project_number: str = ""
+    # Aviso com botão de link (texto, teclado). Sem ele, o aviso vai só com o texto.
+    notify_botao: Callable[[int, str, dict | None], Awaitable[None]] | None = None
+    # Chaves de idempotência: o clique repetido em "Criar planilha" não cria outra.
+    idempotency: IdempotencyStore | None = None
 
 
 def _page(titulo: str, corpo: str, status_code: int) -> HTMLResponse:
@@ -211,10 +219,13 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
     """Monta o router com as rotas de login e criação da planilha."""
     router = APIRouter()
 
-    async def _avisar(t_id: int, texto: str) -> None:
-        """Avisa no Telegram; falha no envio não pode derrubar a página."""
+    async def _avisar(t_id: int, texto: str, link: str | None = None) -> None:
+        """Avisa no Telegram (com botão para `link`); falha no envio não derruba a página."""
         try:
-            await deps.notify(t_id, texto)
+            if link is not None and deps.notify_botao is not None:
+                await deps.notify_botao(t_id, texto, link_keyboard(BOTAO_PLANILHA, link))
+            else:
+                await deps.notify(t_id, texto)
         except Exception:
             # Sem o texto da mensagem nem a URL do Telegram no log.
             logger.warning("Falha ao avisar no Telegram")
@@ -364,8 +375,29 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 "Escolher outra planilha</a></p>",
                 400,
             )
+        except ReconnectRequired:
+            logger.warning("Sem acesso ao Google ao conectar a planilha escolhida")
+            return _page(
+                "Precisa conectar de novo",
+                "<p>O Google não autorizou mais o acesso.</p>"
+                "<p>Envie <code>/conectar_google</code> no Telegram para conectar a conta "
+                "de novo e depois escolha a planilha outra vez.</p>",
+                400,
+            )
+        except OAuthError:
+            # Falha temporária ao renovar o token: nova sessão para tentar de novo.
+            logger.warning("Google indisponível ao conectar a planilha escolhida")
+            novo = deps.sessions.create(info.t_id)
+            return _page(
+                "Tente de novo",
+                "<p>O Google está indisponível agora e não consegui conectar a planilha.</p>"
+                f'<p><a href="{deps.base_path}/planilha/escolher?s={novo}">'
+                "Tentar de novo</a></p>",
+                503,
+            )
         identificador = extrair_sheet_id(sheet_id) or ""
-        await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=sheet_url(identificador)))
+        link = sheet_url(identificador)
+        await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=link), link)
         return _page(
             "Planilha conectada",
             "<p>Sua planilha foi conectada.</p>"
@@ -375,15 +407,68 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
 
     @router.post("/planilha/criar")
     async def planilha_criar(s: Annotated[str | None, Form()] = None) -> Response:
-        """Consome a sessão, cria a planilha e avisa a pessoa no Telegram."""
+        """Consome a sessão, cria a planilha e avisa a pessoa no Telegram.
+
+        Com chave de idempotência (`web:{token}`), o segundo clique no mesmo formulário não
+        cria outra planilha: vê "já estou criando" ou a página de pronto com o link.
+        """
+        chave = f"web:{s}" if s else None
+        if deps.idempotency is not None and chave is not None:
+            # Tudo síncrono até reservar: outro clique não passa no meio.
+            previa = deps.sessions.peek(s)
+            if previa is None:
+                anterior = deps.idempotency.consultar(chave)
+                return _link_expirado() if anterior is None else _repetido(anterior)
+            reserva = deps.idempotency.reservar(chave, previa.t_id)
+            if not reserva.dono:
+                return _repetido(reserva)
         info = deps.sessions.consume(s) if s else None
         if info is None:
+            if deps.idempotency is not None and chave is not None:
+                deps.idempotency.liberar(chave)
             return _link_expirado()
-
-        if deps.users.get_sheet(info.t_id) is None:
-            await _avisar(info.t_id, MSG_CRIANDO_PLANILHA)
         try:
-            sheet_id, _criada = await deps.creator.ensure_sheet(info.t_id)
+            sheet_id = await _criar(info.t_id)
+        except BaseException:
+            if deps.idempotency is not None and chave is not None:
+                deps.idempotency.liberar(chave)
+            raise
+        if isinstance(sheet_id, Response):
+            if deps.idempotency is not None and chave is not None:
+                deps.idempotency.liberar(chave)
+            return sheet_id
+        if deps.idempotency is not None and chave is not None:
+            deps.idempotency.concluir(chave, sheet_id)
+        url = sheet_url(sheet_id)
+        await _avisar(info.t_id, MSG_PLANILHA_CRIADA.format(url=url), url)
+        return _pronto(url)
+
+    def _repetido(reserva: Reserva) -> Response:
+        """Resposta ao clique repetido: ainda criando, ou pronto (com o link)."""
+        if reserva.estado == CONCLUIDO and reserva.resultado:
+            return _pronto(sheet_url(reserva.resultado))
+        return _page(
+            "Criando a sua planilha",
+            f"<p>{html.escape(MSG_JA_CRIANDO)}</p>"
+            "<p>Aguarde a mensagem no Telegram com o link da planilha.</p>",
+            202,
+        )
+
+    def _pronto(url: str) -> Response:
+        return _page(
+            "Pronto!",
+            "<p>Sua planilha foi criada no seu Google Drive.</p>"
+            f'<p><a href="{html.escape(url)}">{html.escape(url)}</a></p>'
+            "<p>Agora já pode mandar seus gastos aqui no Telegram.</p>",
+            200,
+        )
+
+    async def _criar(t_id: int) -> str | Response:
+        """Cria a planilha; falhas viram a página de erro (devolvida no lugar do id)."""
+        if deps.users.get_sheet(t_id) is None:
+            await _avisar(t_id, MSG_CRIANDO_PLANILHA)
+        try:
+            sheet_id, _criada = await deps.creator.ensure_sheet(t_id)
         except ReconnectRequired:
             return _page(
                 "Precisa conectar de novo",
@@ -394,8 +479,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             )
         except Exception:  # noqa: BLE001 - toda falha avisa a pessoa e oferece nova tentativa
             logger.exception("Falha ao criar a planilha")
-            await _avisar(info.t_id, MSG_PLANILHA_FALHA_CRIAR)
-            novo = deps.sessions.create(info.t_id)
+            await _avisar(t_id, MSG_PLANILHA_FALHA_CRIAR)
+            novo = deps.sessions.create(t_id)
             return _page(
                 "Tente de novo",
                 "<p>Não consegui criar a planilha agora.</p>"
@@ -403,15 +488,6 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 + _form_criar(novo, "Tentar de novo", deps.base_path),
                 503,
             )
-
-        url = sheet_url(sheet_id)
-        await _avisar(info.t_id, MSG_PLANILHA_CRIADA.format(url=url))
-        return _page(
-            "Pronto!",
-            "<p>Sua planilha foi criada no seu Google Drive.</p>"
-            f'<p><a href="{html.escape(url)}">{html.escape(url)}</a></p>'
-            "<p>Agora já pode mandar seus gastos aqui no Telegram.</p>",
-            200,
-        )
+        return sheet_id
 
     return router

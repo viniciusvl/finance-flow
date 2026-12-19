@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from app.crypto import TokenCipher
     from app.google_credentials import CredentialProvider
     from app.google_oauth import GoogleOAuthClient
+    from app.idempotency import IdempotencyStore
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
@@ -58,6 +59,8 @@ class _Multiusuario:
     creator: SheetCreator
     user_sheets: UserSheets
     picker: SheetPickerService
+    # Chaves de idempotência das ações que criam planilhas (None em fakes antigos).
+    idempotency: IdempotencyStore | None = None
 
 
 def build_service(settings: Settings, multiusuario: _Multiusuario | None = None) -> UpdateHandler:
@@ -165,11 +168,12 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     )
     store = PendingStore(settings.db_path, settings.pending_ttl_seconds, model=Pagamento)
     store.init()
-    recovery = SheetRecovery(telegram, partes.creator, partes.user_sheets)
+    idempotency = getattr(partes, "idempotency", None)
+    recovery = SheetRecovery(telegram, partes.creator, partes.user_sheets, idempotency)
     connect = ConnectService(
         partes.states, partes.users, partes.user_sheets, settings.public_base_url
     )
-    cloner = AnnualSheetCloner(partes.credentials, partes.users)
+    cloner = AnnualSheetCloner(partes.credentials, partes.users, idempotency=idempotency)
     memory, chat_agent = _build_chat_parts(settings)
     return BotService(
         telegram,
@@ -190,6 +194,10 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         creator=partes.creator,
         picker=partes.picker,
         cloner=cloner,
+        expiraveis=tuple(
+            store for store in (partes.states, partes.sessions, idempotency) if store is not None
+        ),
+        idempotency=idempotency,
     )
 
 
@@ -231,8 +239,10 @@ def _build_llm_parts(settings: Settings, schema: SheetSchema) -> tuple[Any, Any,
 def _build_multiusuario(settings: Settings) -> _Multiusuario:
     """Monta repositórios, stores e clientes do modo multiusuário no mesmo banco."""
     from app.crypto import TokenCipher
+    from app.drive_check import DriveChecker
     from app.google_credentials import CredentialProvider
     from app.google_oauth import GoogleOAuthClient
+    from app.idempotency import IdempotencyStore
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
@@ -247,7 +257,8 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
     states = OAuthStateStore(settings.db_path, cipher)
     users = UserRepository(settings.db_path, cipher)
     sessions = SetupSessionStore(settings.db_path)
-    for store in (states, users, sessions):
+    idempotency = IdempotencyStore(settings.db_path)
+    for store in (states, users, sessions, idempotency):
         store.init()
     oauth = GoogleOAuthClient(
         settings.google_oauth_client_id,
@@ -255,9 +266,9 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         settings.oauth_redirect_uri,
     )
     credentials = CredentialProvider(users, oauth)
-    user_sheets = UserSheets(credentials, users, schema)
+    user_sheets = UserSheets(credentials, users, schema, drive=DriveChecker())
     picker = SheetPickerService(
-        credentials, users, user_sheets, sessions, schema, settings.base_path
+        credentials, users, user_sheets, sessions, schema, settings.public_base_url
     )
     return _Multiusuario(
         schema=schema,
@@ -278,6 +289,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         ),
         user_sheets=user_sheets,
         picker=picker,
+        idempotency=idempotency,
     )
 
 
@@ -298,6 +310,9 @@ def _build_login_deps(
     async def notify(t_id: int, texto: str) -> None:
         await telegram.send_message(t_id, texto)
 
+    async def notify_botao(t_id: int, texto: str, teclado: dict | None) -> None:
+        await telegram.send_message(t_id, texto, reply_markup=teclado)
+
     return LoginDeps(
         states=partes.states,
         oauth=partes.oauth,
@@ -305,11 +320,13 @@ def _build_login_deps(
         sessions=partes.sessions,
         creator=partes.creator,
         notify=notify,
+        notify_botao=notify_botao,
         base_path=base_path,
         picker=getattr(partes, "picker", None),
         google_client_id=settings.google_oauth_client_id if settings else "",
         google_api_key=settings.google_api_key if settings else "",
         google_project_number=settings.google_project_number if settings else "",
+        idempotency=getattr(partes, "idempotency", None),
     )
 
 

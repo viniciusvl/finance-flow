@@ -6,10 +6,12 @@ Spec: specs/tasks/T01-domain-model.md
 import html
 import unicodedata
 from datetime import date, datetime
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_serializer, field_validator
+
+from app.numeros_br import escrever_valor_br, ler_valor_br
 
 
 class Currency(StrEnum):
@@ -116,16 +118,8 @@ def _parse_amount(value: object) -> Decimal:
     elif isinstance(value, float):
         amount = Decimal(str(value))
     elif isinstance(value, str):
-        text = value.strip()
-        if not text:
-            raise ValueError("valor não pode ser vazio")
-        if "," in text:
-            # Formato pt-BR: "." separa milhar e "," separa decimal.
-            text = text.replace(".", "").replace(",", ".")
-        try:
-            amount = Decimal(text)
-        except InvalidOperation as exc:
-            raise ValueError(f"valor inválido: {value!r}") from exc
+        # Texto só no padrão brasileiro ("1.500,00"), validado pelo Babel.
+        amount = ler_valor_br(value)
     else:
         raise ValueError(f"valor inválido: {value!r}")
 
@@ -232,6 +226,11 @@ class Expense(BaseModel):
     @classmethod
     def _validate_amount(cls, value: object) -> Decimal:
         return _parse_amount(value)
+
+    @field_serializer("amount", when_used="json")
+    def _amount_br(self, value: Decimal) -> str:
+        """No JSON (gasto pendente gravado no banco) o valor vai no padrão brasileiro."""
+        return escrever_valor_br(value)
 
     @field_validator("description", mode="before")
     @classmethod

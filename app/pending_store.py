@@ -106,6 +106,13 @@ class PendingStore:
             created_at=created_at,
         )
 
+    def recent_for_chat(self, chat_id: int, max_age_seconds: float) -> PendingExpense | None:
+        """Pendente mais recente do chat criado há no máximo `max_age_seconds`, ou `None`."""
+        pendente = self.latest_for_chat(chat_id)
+        if pendente is None or self.clock() - pendente.created_at > max_age_seconds:
+            return None
+        return pendente
+
     def delete(self, pending_id: str) -> bool:
         with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.execute("DELETE FROM pending WHERE id = ?", (pending_id,))

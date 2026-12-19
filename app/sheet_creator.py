@@ -189,14 +189,21 @@ class SheetCreator:
             return await self._criar(t_id), True
 
     async def recreate(self, t_id: int) -> str:
-        """Descarta a referência antiga e cria uma planilha nova para o usuário.
+        """Cria uma planilha nova para o usuário e troca a referência antiga por ela.
 
-        Usado quando a planilha anterior foi excluída do Drive ou o acesso se perdeu.
+        Usado quando a planilha anterior foi excluída do Drive ou o acesso se perdeu. A
+        planilha nova é criada **antes** de trocar o vínculo (falha mantém o antigo) e, se
+        outra chamada já trocou a planilha enquanto esta esperava o lock (toque duplo), não
+        cria de novo: devolve a que já foi criada.
         Erros iguais aos do `ensure_sheet`: `ReconnectRequired` em 401 e `SheetsError`
         nos demais casos.
         """
+        anterior = self.repo.get_sheet(t_id)
         async with self._lock_for(t_id):
-            self.repo.delete_sheet(t_id)
+            atual = self.repo.get_sheet(t_id)
+            if atual is not None and atual != anterior:
+                return atual
+            # `_criar` grava o vínculo novo (sobrescreve) logo após criar a planilha.
             return await self._criar(t_id)
 
     async def _criar(self, t_id: int) -> str:

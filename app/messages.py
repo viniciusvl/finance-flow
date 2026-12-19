@@ -63,11 +63,10 @@ MSG_CONEXAO_CANCELADA = (
 
 # --- Planilha excluída (T29) ---
 MSG_PLANILHA_EXCLUIDA = (
-    "⚠️ <b>Não encontrei a sua planilha.</b>\n\n"
-    "A planilha <b>Controle de gastos</b> não existe mais: parece que foi excluída do seu "
-    "Google Drive (ou eu perdi o acesso a ela). Sem ela, não consigo gravar nem consultar "
-    "seus gastos.\n\n"
-    "Quer que eu crie uma planilha nova?"
+    "⚠️ <b>Não consegui acessar a sua planilha.</b>\n\n"
+    "Parece que ela foi apagada ou está na lixeira do Google Drive. Se foi sem querer, "
+    "restaure pela lixeira do Drive e me mande a mensagem de novo.\n\n"
+    "Ou toque no botão para eu criar uma planilha nova."
 )
 MSG_PLANILHA_RECRIADA = (
     "✅ <b>Planilha nova criada!</b>\n{url}\n\n"
@@ -85,7 +84,7 @@ MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente d
 # --- Comandos do modo multiusuário (T26) ---
 MSG_CONECTAR = (
     "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
-    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}\n\n"
+    "Toque no botão abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá.\n\nSe preferir, abra o link: {url}\n\n"
     "⏳ O link vale por 10 minutos e só o mais recente funciona: se pedir outro, use o novo."
 )
 MSG_DESCONECTADO = (
@@ -139,11 +138,11 @@ MSG_PLANILHA_FORMATO = (
 # --- Conectar uma planilha existente (T37) ---
 MSG_ESCOLHER_PLANILHA = (
     "📄 <b>Vamos usar uma planilha que você já tem.</b>\n\n"
-    "Abra o link abaixo e escolha a planilha no seu Google Drive:\n{url}"
+    "Toque no botão abaixo e escolha a planilha no seu Google Drive.\n\nSe preferir, abra o link: {url}"
 )
 MSG_TROCAR_PLANILHA = (
     "🔄 <b>Vamos trocar a sua planilha.</b>\n\n"
-    "Abra o link abaixo e escolha a nova planilha (outro arquivo ou a do ano novo):\n{url}"
+    "Toque no botão abaixo e escolha a nova planilha (outro arquivo ou a do ano novo).\n\nSe preferir, abra o link: {url}"
 )
 MSG_PLANILHA_CONECTADA = (
     "✅ <b>Planilha conectada!</b>\n{url}\n\n"
@@ -190,13 +189,37 @@ MSG_CRIAR_PLANILHA_ANO = (
 )
 MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
 MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"
+MSG_CALLBACK_CONFIRME_ANO = "Confirme a planilha de {ano}"
+MSG_PLANILHA_PRINCIPAL_ANO = (
+    "📌 Como já estamos em {ano}, a planilha de {ano} passou a ser a sua planilha principal."
+)
+MSG_DATA_OUTRO_ANO = (
+    "🗓️ A data desse gasto é de <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>, então não gravei nada.\n\n"
+    "Se a data estiver errada, me diga a certa (ex.: <i>a data era 15/01</i>). "
+    "Se o gasto é mesmo de {ano}, envie /trocar_planilha para usar a planilha de {ano} "
+    "e depois confirme de novo."
+)
+MSG_CALLBACK_DATA_OUTRO_ANO = "A data é de outro ano: veja a mensagem"
 
 # --- Feedback sempre (T41) ---
 MSG_CRIANDO_PLANILHA = (
     "⏳ Criando a sua planilha no seu Google Drive a partir do modelo. "
     "Isso leva alguns segundos; eu aviso aqui quando terminar."
 )
+MSG_JA_CRIANDO = "⏳ Já estou criando a sua planilha, aguarde um instante."
 MSG_ERRO_INESPERADO = (
     "⚠️ Algo deu errado do meu lado e não consegui concluir o que você pediu. "
     "Já registrei o erro. Tente de novo em instantes."
+)
+
+# --- Botões de link (abrem o endereço ao tocar) ---
+BOTAO_CONECTAR = "🔑 Conectar conta Google"
+BOTAO_ESCOLHER = "📂 Escolher planilha"
+BOTAO_PLANILHA = "📄 Abrir planilha"
+
+# --- Valor fora do padrão brasileiro mesmo depois da segunda tentativa da IA ---
+MSG_VALOR_NAO_INSERIDO = (
+    "Não foi possível inserir este gasto na sua planilha: não consegui entender o valor. "
+    "Mande de novo escrevendo o valor no padrão brasileiro, como <b>1.500,00</b> ou <b>32,90</b>."
 )

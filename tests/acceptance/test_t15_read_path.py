@@ -56,7 +56,7 @@ ROWS = [
     ["a4", "data ruim", "x", "outros", "outro", 1, 10, "USD"],
     ["a5", "07/10/2026", "museu", "passeios", "dinheiro", 1.0, "1.234,56", "USD"],
     ["a6", "2026-10-07", "valor ruim", "outros", "outro", 1, "abc", "USD"],
-    ["a7", "2026-09-20", "mala", "compras", "credito_parcelado", 2, "100.01", "BRL"],
+    ["a7", "2026-09-20", "mala", "compras", "credito_parcelado", 2, "100,01", "BRL"],
 ]
 
 

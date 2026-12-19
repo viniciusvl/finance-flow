@@ -42,7 +42,7 @@ def make_extractor(content=None, exc=None, **kwargs):
 def payload(**overrides):
     data = {
         "is_expense": True,
-        "amount": 35,
+        "amount": "35,00",
         "currency": "BRL",
         "category": "alimentação",
         "description": "almoço",

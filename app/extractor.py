@@ -14,6 +14,7 @@ from openai import AsyncOpenAI
 from pydantic import ValidationError
 
 from app.domain import Expense
+from app.numeros_br import valor_do_modelo
 from app.prompts import EXTRACTION_SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -130,8 +131,14 @@ class ExpenseExtractor:
             return ExtractionResult(error=reason)
 
         try:
+            amount = valor_do_modelo(data.get("amount"))
+        except ValueError:
+            logger.warning("Valor fora do padrão brasileiro na resposta do modelo")
+            return ExtractionResult(error=MSG_INVALID_RESPONSE)
+
+        try:
             expense = Expense(
-                amount=data.get("amount"),
+                amount=amount,
                 currency=self._resolve_currency(data.get("currency")),
                 category=data.get("category"),
                 description=data.get("description"),

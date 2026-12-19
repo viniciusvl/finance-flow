@@ -67,7 +67,7 @@ def make(content=None, **kw):
 def payload(**overrides):
     data = {
         "is_pagamento": True,
-        "valor_compra": 35,
+        "valor_compra": "35,00",
         "moeda": "BRL",
         "metodo_pagamento": "pix",
         "quant_parcelas": None,
@@ -119,7 +119,7 @@ async def test_simple_payment_uses_message_date_and_time():
 async def test_installments_are_computed_by_the_app():
     extractor, _ = make(
         payload(
-            valor_compra=3000,
+            valor_compra="3.000,00",
             moeda="BRL",
             metodo_pagamento="credito_parcelado",
             quant_parcelas=10,
@@ -213,7 +213,7 @@ async def test_response_without_choices():
 
 
 async def test_invalid_fields_return_invalid_response():
-    extractor, _ = make(payload(valor_compra=-5))
+    extractor, _ = make(payload(valor_compra="-5,00"))
     assert (await extractor.extract("jantar", RECEBIDO)).erro == MSG_INVALID_RESPONSE
 
 

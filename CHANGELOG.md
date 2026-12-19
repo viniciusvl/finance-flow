@@ -2,6 +2,35 @@
 
 ## Não lançado (develop)
 
+## 0.5.0 — 2026-12-19
+
+- **Planilha apagada ou na lixeira**: o bot confere no Google Drive se a planilha ainda existe
+  e não está na lixeira. Se sumiu, explica que dá para restaurá-la pela lixeira do Drive ou
+  oferece criar uma nova, inclusive em `/planilha` e `/criar_planilha` (sem link morto).
+- **Planilha criada uma vez só**: toques repetidos em "Criar nova planilha" ou "Criar planilha
+  de {ano}", dois cliques em "Criar planilha" na web e o `/criar_planilha` repetido não criam
+  planilhas duplicadas; quem chega depois ouve "Já estou criando a sua planilha". Recriar a
+  planilha apagada só troca o vínculo depois que a nova existe.
+- **Virada de ano**: quando o ano já virou, a planilha do ano novo passa a ser a principal. A
+  cópia do ano seguinte não fica mais órfã se a limpeza falhar no meio.
+- **Gasto de ano anterior**: uma data de um ano anterior ao da planilha agora tem resposta
+  (corrigir a data ou `/trocar_planilha`), em vez de silêncio.
+- **Gastos iguais não somem**: dois gastos idênticos são gravados os dois no modelo anual, e
+  uma compra parcelada que falhou no meio é completada sem duplicar parcelas.
+- **Correção do gasto pendente só por 10 minutos**: depois disso, uma mensagem nova (ex.:
+  "gastei 30 no uber") vira um gasto novo, e perguntas são respondidas sem mexer no pendente.
+- **Outras correções**: textos da IA e da planilha escapados nas mensagens; escolher planilha
+  sem erro 500 quando o acesso ao Google falha; aviso de erro chega mesmo com o botão já
+  respondido; limpeza de links de login e sessões vencidos; deploy volta à versão anterior
+  se o build falhar.
+- **Valores só no padrão brasileiro**: a IA escreve os valores como "1.500,00", e uma
+  validação sem IA (biblioteca Babel, `pt_BR` estrito) recusa qualquer outro formato. "1.500"
+  agora é sempre mil e quinhentos, e nunca R$ 1,50.
+- **Segunda chance para a IA**: se o valor vier fora do padrão brasileiro, o bot devolve à IA o
+  erro e pede de novo. Se errar outra vez, avisa que não foi possível inserir o gasto na planilha.
+- **Botões nos links**: as mensagens com link vêm com um botão para abrir, e o link de
+  `/usar_planilha` e `/trocar_planilha` agora tem o domínio completo.
+
 ## 0.4.0 — 2026-12-19
 
 - **Planilha criada a partir do modelo** (T41): "criar planilha" gera uma cópia fiel da

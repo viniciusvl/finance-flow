@@ -65,7 +65,7 @@ class SheetPickerService:
         user_sheets: UserSheetsGateway,
         sessions: SessionStore,
         schema: SheetSchema,
-        base_path: str = "",
+        base_url: str = "",
         client_factory: Any = gspread_client,
     ) -> None:
         self.credentials = credentials
@@ -73,13 +73,17 @@ class SheetPickerService:
         self.user_sheets = user_sheets
         self.sessions = sessions
         self.schema = schema
-        self.base_path = base_path.rstrip("/")
+        self.base_url = base_url.rstrip("/")
         self.client_factory = client_factory
 
     def link(self, t_id: int) -> str:
-        """Link da tela do Picker com uma sessão de uso único."""
+        """Link completo (com domínio) da tela do Picker, com uma sessão de uso único.
+
+        `base_url` é o `PUBLIC_BASE_URL`: sem o domínio, o Telegram mostra um caminho solto
+        (`/finance-flow/planilha/escolher`) que não abre nada.
+        """
         token = self.sessions.create(t_id)
-        return f"{self.base_path}/planilha/escolher?s={token}"
+        return f"{self.base_url}/planilha/escolher?s={token}"
 
     async def selecionar(self, t_id: int, sheet_id: str | None) -> str:
         """Valida a planilha escolhida, grava o vínculo e devolve o layout detectado."""

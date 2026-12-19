@@ -22,11 +22,18 @@ from app.extractor import (
     ExpenseExtractor,
     ExtractionError,
 )
-from app.messages import MSG_PERGUNTA_PARCELAS, MSG_PERGUNTA_VALOR
+from app.messages import MSG_PERGUNTA_PARCELAS, MSG_PERGUNTA_VALOR, MSG_VALOR_NAO_INSERIDO
+from app.numeros_br import valor_do_modelo
 from app.payment import MetodoPagamento, Pagamento, normalizar_metodo
-from app.prompts import CORRECTION_SYSTEM_PROMPT, PAYMENT_EXTRACTION_SYSTEM_PROMPT
+from app.prompts import (
+    CORRECTION_SYSTEM_PROMPT,
+    PAYMENT_EXTRACTION_SYSTEM_PROMPT,
+    VALOR_FORA_DO_PADRAO_PROMPT,
+)
 from app.sheet_schema import SheetSchema
 
+# Quantas vezes o modelo pode responder antes de desistir de um valor fora do padrão.
+TENTATIVAS_VALOR = 2
 logger = logging.getLogger(__name__)
 
 # Horário no formato HH:MM (hora com 1 ou 2 dígitos, minutos com 2).
@@ -127,13 +134,9 @@ class PaymentExtractor:
             return ResultadoExtracao(erro=MSG_DEFAULT_NOT_EXPENSE)
 
         local = recebido_em.astimezone(ZoneInfo(self.timezone))
-        response = await self._call_api(self._build_messages(texto, local))
-        content = self._content_from_response(response)
-        logger.debug("Resposta bruta do DeepSeek: %r", content)
-
-        data = self._parse_content(content)
+        data, erro = await self._consultar(self._build_messages(texto, local))
         if data is None:
-            return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
+            return ResultadoExtracao(erro=erro)
 
         if not data.get("is_pagamento"):
             return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
@@ -153,18 +156,14 @@ class PaymentExtractor:
             atual=json.dumps(atual.model_dump(mode="json"), ensure_ascii=False, indent=2),
             categorias=" | ".join(f'"{c}"' for c in CATEGORIAS_MODELO),
         )
-        response = await self._call_api(
+        data, erro = await self._consultar(
             [
                 {"role": "system", "content": system},
                 {"role": "user", "content": texto},
             ]
         )
-        content = self._content_from_response(response)
-        logger.debug("Resposta bruta da correção: %r", content)
-
-        data = self._parse_content(content)
         if data is None:
-            return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
+            return ResultadoExtracao(erro=erro)
         if not data.get("is_pagamento"):
             return ResultadoExtracao(erro=data.get("motivo") or MSG_DEFAULT_NOT_EXPENSE)
         return self._resultado(
@@ -201,6 +200,54 @@ class PaymentExtractor:
             return ResultadoExtracao(erro=MSG_INVALID_RESPONSE)
 
         return ResultadoExtracao(pagamento=pagamento)
+
+    async def _consultar(
+        self, messages: list[dict[str, str]]
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Pede o JSON ao modelo e valida o valor sem IA, com uma segunda chance.
+
+        Se o `valor_compra` vier fora do padrão brasileiro, devolve ao modelo a resposta dele
+        com o erro e pede de novo (até `TENTATIVAS_VALOR` vezes no total). Se ainda vier
+        errado, devolve `(None, MSG_VALOR_NAO_INSERIDO)`: o gasto não é gravado.
+        Retorno: `(dados, None)` com o valor já em `Decimal`, ou `(None, mensagem de erro)`.
+        """
+        for tentativa in range(1, TENTATIVAS_VALOR + 1):
+            content = self._content_from_response(await self._call_api(messages))
+            logger.debug("Resposta bruta do DeepSeek (tentativa %d): %r", tentativa, content)
+            data = self._parse_content(content)
+            if data is None:
+                return None, MSG_INVALID_RESPONSE
+            if not data.get("is_pagamento"):
+                return data, None
+            bruto = data.get("valor_compra")
+            if self._validar_valor(data):
+                return data, None
+            logger.warning(
+                "Valor fora do padrão brasileiro (tentativa %d de %d)", tentativa, TENTATIVAS_VALOR
+            )
+            messages = [
+                *messages,
+                {"role": "assistant", "content": content or ""},
+                {
+                    "role": "user",
+                    "content": VALOR_FORA_DO_PADRAO_PROMPT.format(
+                        valor=json.dumps(bruto, ensure_ascii=False, default=str)
+                    ),
+                },
+            ]
+        return None, MSG_VALOR_NAO_INSERIDO
+
+    @staticmethod
+    def _validar_valor(data: dict[str, Any]) -> bool:
+        """Troca o `valor_compra` do modelo pelo `Decimal` lido no padrão brasileiro.
+
+        Validação sem IA (Babel): `False` se o modelo fugiu do padrão ("1.5", 1500).
+        """
+        try:
+            data["valor_compra"] = valor_do_modelo(data.get("valor_compra"))
+        except ValueError:
+            return False
+        return True
 
     @staticmethod
     def _completar_com_atual(data: dict[str, Any], atual: Any) -> dict[str, Any]:

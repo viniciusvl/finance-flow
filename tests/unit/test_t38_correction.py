@@ -68,7 +68,7 @@ def pagamento(**kw):
 
 
 async def test_corrigir_atualiza_so_o_campo_mencionado():
-    extractor, _ = make('{"is_pagamento": true, "valor_compra": 3200}')
+    extractor, _ = make('{"is_pagamento": true, "valor_compra": "3.200,00"}')
     atual = pagamento()
 
     resultado = await extractor.corrigir("o valor era 3.200", atual, datetime(2026, 1, 10, 12, 0))
@@ -105,7 +105,7 @@ async def test_corrigir_respeita_is_pagamento_false():
 
 
 async def test_prompt_da_correcao_leva_o_gasto_atual():
-    extractor, client = make('{"is_pagamento": true, "valor_compra": 10}')
+    extractor, client = make('{"is_pagamento": true, "valor_compra": "10,00"}')
     await extractor.corrigir("muda o valor", pagamento(), datetime(2026, 1, 10, 12, 0))
 
     mensagens = client.chat.completions.calls[0]["messages"]
