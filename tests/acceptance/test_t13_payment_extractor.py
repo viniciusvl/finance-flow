@@ -213,7 +213,7 @@ async def test_response_without_choices():
 
 
 async def test_invalid_fields_return_invalid_response():
-    extractor, _ = make(payload(valor_compra=-5))
+    extractor, _ = make(payload(valor_compra="-5,00"))
     assert (await extractor.extract("jantar", RECEBIDO)).erro == MSG_INVALID_RESPONSE
 
 
