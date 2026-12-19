@@ -273,9 +273,14 @@ class BotService:
         chat_id = (message.get("chat") or {}).get("id")
         if chat_id is None:
             return
-        try:
-            if callback.get("id"):
+        if callback.get("id"):
+            # Tentativas separadas: o callback pode já ter sido respondido (ou expirado) e,
+            # mesmo assim, a mensagem de erro precisa chegar.
+            try:
                 await self.telegram.answer_callback_query(callback["id"], MSG_ERRO_INESPERADO)
+            except Exception:  # noqa: BLE001 - segue para a mensagem no chat
+                logger.warning("Falha ao responder o callback com o aviso de erro")
+        try:
             await self.telegram.send_message(chat_id, MSG_ERRO_INESPERADO)
         except Exception:  # noqa: BLE001 - se nem o aviso sair, fica só o log
             logger.exception("Falha ao avisar o erro no Telegram")
