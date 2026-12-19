@@ -4,7 +4,9 @@ MSG_HELP = (
     "👋 <b>Olá! Sou seu assistente de gastos.</b>\n\n"
     "Envie um texto ou um áudio descrevendo o gasto, por exemplo:\n"
     "• <i>gastei 35 reais no almoço, paguei no pix</i>\n"
-    "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
+    "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n"
+    "• <i>recebi 5.000 de salário</i> (entrada)\n"
+    "• <i>investi 500 no Tesouro</i> (valor guardado/investido)\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
     "Comandos: /conectar_google para ligar a sua conta Google, /criar_planilha "
@@ -220,6 +222,62 @@ BOTAO_PLANILHA = "📄 Abrir planilha"
 
 # --- Valor fora do padrão brasileiro mesmo depois da segunda tentativa da IA ---
 MSG_VALOR_NAO_INSERIDO = (
-    "Não foi possível inserir este gasto na sua planilha: não consegui entender o valor. "
+    "Não foi possível inserir este registro na sua planilha: não consegui entender o valor. "
     "Mande de novo escrevendo o valor no padrão brasileiro, como <b>1.500,00</b> ou <b>32,90</b>."
 )
+
+# --- Entradas, investimentos, saldo e lembrete do dia 1 (T42) ---
+MSG_NAO_E_ENTRADA = "Não entendi isso como um dinheiro que entrou na sua conta."
+MSG_NAO_E_INVESTIMENTO = "Não entendi isso como um valor guardado ou investido."
+MSG_PERGUNTA_VALOR_ENTRADA = (
+    "💬 Qual foi o valor que entrou? Ex.: <i>recebi 5.000,00 de salário</i>"
+)
+MSG_PERGUNTA_VALOR_INVESTIMENTO = (
+    "💬 Qual foi o valor guardado/investido? Ex.: <i>investi 500,00 no Tesouro</i>"
+)
+MSG_NAO_E_REGISTRO = "🤔 {reason}"
+MSG_CONFIRME_REGISTRO = "📝 <b>Confirme o registro:</b>"
+LINHA_ENTRADA = "💰 Entrada: {descricao} · {valor} · {data}"
+LINHA_INVESTIMENTO_SOMA = (
+    "📈 Investimento: {local} · {valor} (somando aos {anterior} que já estão lá → {total})"
+)
+LINHA_INVESTIMENTO_NOVO = "📈 Investimento: {local} · {valor} (local novo)"
+MSG_ENTRADA_REGISTRADA = "✅ <b>Entrada registrada!</b>"
+MSG_INVESTIMENTO_REGISTRADO = "✅ <b>Investimento registrado!</b>"
+MSG_RESUMO_MES = (
+    "📊 Resumo de {mes}\n"
+    "• Entradas: {entradas}\n"
+    "• Saídas: {saidas}\n"
+    "• Investido: {investido}\n"
+    "• Saldo atual: {saldo}\n"
+    "📈 Total investido {quando}: {total_ano}"
+)
+MSG_PRECISA_MODELO = (
+    "📄 Para registrar entradas e valores guardados/investidos, preciso da planilha do modelo "
+    "(abas Jan…Dez). Envie /criar_planilha para criar a sua a partir do modelo ou "
+    "/trocar_planilha para escolher uma que já siga o modelo. Nada foi gravado."
+)
+MSG_INVESTIMENTOS_CHEIO = (
+    "⚠️ A área <b>Quanto vou guardar/investir?</b> de {mes} já está cheia, com estes locais: "
+    "{locais}. Não sobrou linha para <b>{local}</b>, então não gravei nada.\n\n"
+    "Se o valor for para um desses locais, me mande de novo usando o mesmo nome."
+)
+MSG_ENTRADAS_CHEIO = (
+    "⚠️ A área <b>Fontes de renda (entradas)</b> de {mes} já está cheia, então não gravei "
+    "nada. Libere uma linha na planilha e me mande de novo."
+)
+MSG_REGISTRO_OUTRO_ANO = (
+    "🗓️ A data desse registro é de <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>, então não gravei nada. Envie /trocar_planilha para usar a planilha "
+    "de {ano}."
+)
+MSG_LEMBRETE_ENTRADAS = (
+    "📥 Começou {mes}! Você tem alguma entrada para registrar este mês? É só me mandar, por "
+    "exemplo: <i>recebi 5.000,00 de salário</i>."
+)
+MSG_CORRECAO_REGISTRO = (
+    "🤔 Para mudar este registro, toque em ❌ Cancelar e me mande de novo com os dados certos. "
+    "Se estiver tudo certo, toque em ✅ Confirmar."
+)
+MSG_REGISTRO_NAO_GRAVADO = "⚠️ Não consegui gravar este registro na planilha. Nada foi gravado."
+MSG_CALLBACK_NAO_GRAVADO = "Não gravado: veja a mensagem"
