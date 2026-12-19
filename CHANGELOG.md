@@ -1,6 +1,6 @@
 # Changelog
 
-## Não lançado (develop)
+## 0.6.0 — 2026-12-19
 
 - **Dois sistemas no mesmo bot**: `/calendario` (ou `/agendamentos`, `/bot_calendario`) troca
   para o Calendário (projeto calendar-flow) e `/financas` volta para as finanças. O modo de cada
