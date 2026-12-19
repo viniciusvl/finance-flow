@@ -22,10 +22,10 @@ def make(**overrides):
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        ("0.005", Decimal("0.01")),  # ROUND_HALF_UP
-        ("1.005", Decimal("1.01")),
-        ("1.234", Decimal("1.23")),
-        ("1.235", Decimal("1.24")),
+        ("0,005", Decimal("0.01")),  # ROUND_HALF_UP
+        ("1,005", Decimal("1.01")),
+        ("1,234", Decimal("1.23")),
+        ("1,235", Decimal("1.24")),
         ("1.000,10", Decimal("1000.10")),
         (Decimal("0.1"), Decimal("0.10")),
     ],

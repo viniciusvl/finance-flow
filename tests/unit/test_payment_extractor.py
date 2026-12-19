@@ -123,7 +123,7 @@ def _payload(**overrides) -> str:
 
     data = {
         "is_pagamento": True,
-        "valor_compra": 35,
+        "valor_compra": "35,00",
         "motivo": None,
     }
     data.update(overrides)
@@ -173,7 +173,7 @@ async def test_not_a_payment_uses_reason_then_default(schema):
 def _payload_full(**overrides) -> str:
     data = {
         "is_pagamento": True,
-        "valor_compra": 35,
+        "valor_compra": "35,00",
         "moeda": "BRL",
         "metodo_pagamento": "pix",
         "quant_parcelas": None,
@@ -217,7 +217,7 @@ async def test_installments_are_computed_by_the_app(schema):
     extractor, _ = _make(
         schema,
         content=_payload_full(
-            valor_compra=3000,
+            valor_compra="3.000,00",
             metodo_pagamento="credito_parcelado",
             quant_parcelas=10,
             valor_parcela=999,
@@ -263,5 +263,5 @@ async def test_missing_description_uses_text(schema):
 
 
 async def test_invalid_fields_return_invalid_response(schema):
-    extractor, _ = _make(schema, content=_payload_full(valor_compra=-5))
+    extractor, _ = _make(schema, content=_payload_full(valor_compra="-5,00"))
     assert (await extractor.extract(TEXTO, RECEBIDO)).erro == MSG_INVALID_RESPONSE

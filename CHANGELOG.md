@@ -2,6 +2,12 @@
 
 ## Não lançado (develop)
 
+- **Valores só no padrão brasileiro**: a IA escreve os valores como "1.500,00", e uma
+  validação sem IA (biblioteca Babel, `pt_BR` estrito) recusa qualquer outro formato. "1.500"
+  agora é sempre mil e quinhentos, e nunca R$ 1,50.
+- **Botões nos links**: as mensagens com link vêm com um botão para abrir, e o link de
+  `/usar_planilha` e `/trocar_planilha` agora tem o domínio completo.
+
 - **Planilha criada a partir do modelo** (T41): "criar planilha" gera uma cópia fiel da
   planilha modelo (`SHEET_TEMPLATE_ID`), com as áreas de preenchimento limpas. O nome segue o
   padrão "ANO - Controle de gastos".
