@@ -40,18 +40,46 @@ jobs:
           printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
+      - name: Gerar o .env a partir dos secrets do ambiente
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, re, sys
+          secrets = json.loads(os.environ["SECRETS_JSON"])
+          # Secrets do próprio deploy e o token do GitHub não vão para o app.
+          ignorar = {"github_token", "DEPLOY_SSH_KEY", "DEPLOY_KNOWN_HOSTS"}
+          env = {k: v for k, v in secrets.items() if k not in ignorar and v}
+          for k, v in env.items():
+              if "\n" in v or "\r" in v:
+                  sys.exit(f"::error::secret {k} tem quebra de linha (o .env aceita só uma linha)")
+          if "TELEGRAM_BOT_TOKEN" not in env:
+              sys.exit("::error::secrets do app ausentes (TELEGRAM_BOT_TOKEN não encontrado)")
+          exemplo = re.findall(r"^([A-Z][A-Z0-9_]*)=", open(".env.example", encoding="utf-8").read(), re.M)
+          faltando = [k for k in exemplo if k not in env]
+          if faltando:
+              print("::warning::sem secret (o app usa o padrão): " + ", ".join(faltando))
+          with open("app.env", "w", encoding="utf-8") as f:
+              f.writelines(f"{k}={env[k]}\n" for k in sorted(env))
+          os.chmod("app.env", 0o600)
+          print(f".env gerado com {len(env)} variáveis: " + ", ".join(sorted(env)))
+          EOF
+
       - name: Enviar a versão
         run: |
           short=$(git rev-parse --short "$COMMIT")
           git archive --format=tar -o "release-$short.tar" "$COMMIT"
           scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
             "release-$short.tar" deploy/remote_deploy.sh "$DEPLOY_USER@$DEPLOY_HOST:/tmp/"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "umask 077; cat > /tmp/finance-flow.env" < app.env
+          rm -f app.env
           echo "SHORT=$short" >> "$GITHUB_ENV"
 
       - name: Deploy no servidor (backup, rebuild, health check e rollback)
         run: |
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
-            "bash /tmp/remote_deploy.sh '$SHORT' '/tmp/release-$SHORT.tar'"
+            "bash /tmp/remote_deploy.sh '$SHORT' '/tmp/release-$SHORT.tar' /tmp/finance-flow.env"
 
       - name: Health check público
         run: |
@@ -64,4 +92,4 @@ jobs:
 
       - name: Limpar chave
         if: always()
-        run: rm -f ~/.ssh/deploy_key
+        run: rm -f ~/.ssh/deploy_key app.env

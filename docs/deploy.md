@@ -525,6 +525,19 @@ Configuração (ambiente `producao` do GitHub):
 | `DEPLOY_HOST` / `DEPLOY_USER` | variável | `agents.viniciusvl.com` / `ec2-user` |
 | `PUBLIC_HEALTH_URL` | variável | `https://agents.viniciusvl.com/finance-flow/health` |
 
-Para revogar o acesso do GitHub, apague essa linha do `authorized_keys`. Variáveis novas do
-`.env` continuam sendo adicionadas à mão no servidor (o deploy nunca sobrescreve o `.env`).
+Para revogar o acesso do GitHub, apague essa linha do `authorized_keys`.
+
+### Variáveis do app (`.env`) nos GitHub Secrets
+
+O `.env` do servidor é **gerado a cada deploy** a partir dos secrets do ambiente `producao`:
+cada secret vira uma linha `NOME=valor` (menos `DEPLOY_SSH_KEY` e `DEPLOY_KNOWN_HOSTS`).
+O `.env` anterior entra no backup e volta no rollback.
+
+- **Adicionar ou mudar uma variável:** `gh secret set NOME --env producao` (ou Settings →
+  Environments → producao) e depois rode o deploy (merge na `main` ou Actions → Deploy).
+- **Remover:** `gh secret delete NOME --env producao` e rode o deploy.
+- Secrets vazios não existem no GitHub: variável sem secret usa o padrão do app.
+- O deploy avisa (warning) quais variáveis do `.env.example` estão sem secret e falha se o
+  `TELEGRAM_BOT_TOKEN` não existir ou se algum valor tiver quebra de linha.
+- **Não edite o `.env` direto no servidor:** o próximo deploy sobrescreve.
 

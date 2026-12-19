@@ -2,6 +2,11 @@
 
 ## Não lançado (develop)
 
+## 0.3.1 — 2026-12-19
+
+- **`.env` de produção nos GitHub Secrets**: o deploy gera o `.env` do servidor a partir dos
+  secrets do ambiente `producao`; variável nova é só `gh secret set NOME --env producao`.
+
 ## 0.3.0 — 2026-12-19
 
 - **Deploy automático**: todo merge na `main` sobe para o servidor (GitHub Actions + SSH, com
