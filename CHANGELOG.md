@@ -2,6 +2,10 @@
 
 ## Não lançado (develop)
 
+## 0.3.0 — 2026-12-19
+
+- **Deploy automático**: todo merge na `main` sobe para o servidor (GitHub Actions + SSH, com
+  backup, health check e rollback). Ver `docs/deploy.md`.
 - **`/conectar_google` e link de login único** (T40, #119): o comando de login com o Google
   agora é `/conectar_google` (`/conectar-google`, `/google` e `/conectar` continuam como
   apelidos). Cada link novo invalida os anteriores da mesma pessoa; a mensagem avisa que o link
