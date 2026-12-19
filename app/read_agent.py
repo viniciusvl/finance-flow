@@ -3,6 +3,7 @@
 Spec: specs/tasks/T15-read-path.md
 """
 
+import html
 import json
 import logging
 from datetime import date, datetime
@@ -356,7 +357,7 @@ class ReadAgent:
             if not lista:
                 return f"🧾 Últimos gastos:\n{MSG_NENHUM_GASTO}"
             linhas = [
-                f"• {reg.data:%d/%m} — {reg.descricao} — "
+                f"• {reg.data:%d/%m} — {html.escape(reg.descricao, quote=False)} — "
                 f"{format_valor(reg.moeda, reg.valor_compra)}"
                 for reg in lista
             ]
@@ -375,5 +376,8 @@ class ReadAgent:
         """Cabeçalho + uma linha `• {chave}: {totais}` por grupo (ordem alfabética)."""
         if not grupos:
             return f"{cabecalho}\n{MSG_NENHUM_GASTO}"
-        linhas = [f"• {chave}: {format_totais(totais)}" for chave, totais in sorted(grupos.items())]
+        linhas = [
+            f"• {html.escape(str(chave), quote=False)}: {format_totais(totais)}"
+            for chave, totais in sorted(grupos.items())
+        ]
         return "\n".join([cabecalho, *linhas])

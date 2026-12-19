@@ -6,8 +6,10 @@ Spec: specs/tasks/T29-planilha-excluida.md
 from typing import Any, Protocol
 
 from app.google_credentials import ReconnectRequired
+from app.idempotency import EXECUTADO, IdempotencyStore, executar_uma_vez
 from app.messages import (
     MSG_CALLBACK_PLANILHA_CRIADA,
+    MSG_JA_CRIANDO,
     MSG_PLANILHA_EXCLUIDA,
     MSG_PLANILHA_FALHA_CRIAR,
     MSG_PLANILHA_NAO_RECRIADA,
@@ -74,10 +76,12 @@ class SheetRecovery:
         telegram: TelegramGateway,
         creator: CreatorGateway,
         user_sheets: UserSheetsGateway,
+        idempotency: IdempotencyStore | None = None,
     ) -> None:
         self.telegram = telegram
         self.creator = creator
         self.user_sheets = user_sheets
+        self.idempotency = idempotency
 
     async def avisar(self, chat_id: int) -> None:
         """Explica que a planilha não existe mais e oferece criar uma nova."""
@@ -106,9 +110,16 @@ class SheetRecovery:
         await self.telegram.answer_callback_query(callback_id)
 
     async def _recriar(self, callback_id: str, t_id: int, chat_id: int, message_id: int) -> None:
-        """Cria a planilha nova; em falha do Google, mantém os botões para nova tentativa."""
+        """Cria a planilha nova; em falha do Google, mantém os botões para nova tentativa.
+
+        Toques repetidos no mesmo botão usam a mesma chave de idempotência: só o primeiro
+        cria; os outros ouvem "já estou criando" (ou só confirmam, se já terminou).
+        """
+        chave = f"cb:{t_id}:{message_id}:{CALLBACK_RECRIAR}"
         try:
-            sheet_id = await self.creator.recreate(t_id)
+            execucao = await executar_uma_vez(
+                self.idempotency, chave, t_id, lambda: self.creator.recreate(t_id)
+            )
         except ReconnectRequired:
             await self.telegram.edit_message_text(chat_id, message_id, MSG_RECONECTAR)
             await self.telegram.answer_callback_query(callback_id)
@@ -116,6 +127,14 @@ class SheetRecovery:
         except SheetsError:
             await self.telegram.answer_callback_query(callback_id, MSG_PLANILHA_FALHA_CRIAR)
             return
+        if execucao.em_andamento:
+            await self.telegram.answer_callback_query(callback_id, MSG_JA_CRIANDO)
+            return
+        if execucao.estado != EXECUTADO:
+            # Já criada por um toque anterior: a mensagem já mostra o link.
+            await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_PLANILHA_CRIADA)
+            return
+        sheet_id = execucao.resultado
         self.user_sheets.forget(t_id)
         await self.telegram.edit_message_text(
             chat_id,

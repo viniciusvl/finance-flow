@@ -63,11 +63,10 @@ MSG_CONEXAO_CANCELADA = (
 
 # --- Planilha excluída (T29) ---
 MSG_PLANILHA_EXCLUIDA = (
-    "⚠️ <b>Não encontrei a sua planilha.</b>\n\n"
-    "A planilha <b>Controle de gastos</b> não existe mais: parece que foi excluída do seu "
-    "Google Drive (ou eu perdi o acesso a ela). Sem ela, não consigo gravar nem consultar "
-    "seus gastos.\n\n"
-    "Quer que eu crie uma planilha nova?"
+    "⚠️ <b>Não consegui acessar a sua planilha.</b>\n\n"
+    "Parece que ela foi apagada ou está na lixeira do Google Drive. Se foi sem querer, "
+    "restaure pela lixeira do Drive e me mande a mensagem de novo.\n\n"
+    "Ou toque no botão para eu criar uma planilha nova."
 )
 MSG_PLANILHA_RECRIADA = (
     "✅ <b>Planilha nova criada!</b>\n{url}\n\n"
@@ -190,12 +189,25 @@ MSG_CRIAR_PLANILHA_ANO = (
 )
 MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
 MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"
+MSG_CALLBACK_CONFIRME_ANO = "Confirme a planilha de {ano}"
+MSG_PLANILHA_PRINCIPAL_ANO = (
+    "📌 Como já estamos em {ano}, a planilha de {ano} passou a ser a sua planilha principal."
+)
+MSG_DATA_OUTRO_ANO = (
+    "🗓️ A data desse gasto é de <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>, então não gravei nada.\n\n"
+    "Se a data estiver errada, me diga a certa (ex.: <i>a data era 15/01</i>). "
+    "Se o gasto é mesmo de {ano}, envie /trocar_planilha para usar a planilha de {ano} "
+    "e depois confirme de novo."
+)
+MSG_CALLBACK_DATA_OUTRO_ANO = "A data é de outro ano: veja a mensagem"
 
 # --- Feedback sempre (T41) ---
 MSG_CRIANDO_PLANILHA = (
     "⏳ Criando a sua planilha no seu Google Drive a partir do modelo. "
     "Isso leva alguns segundos; eu aviso aqui quando terminar."
 )
+MSG_JA_CRIANDO = "⏳ Já estou criando a sua planilha, aguarde um instante."
 MSG_ERRO_INESPERADO = (
     "⚠️ Algo deu errado do meu lado e não consegui concluir o que você pediu. "
     "Já registrei o erro. Tente de novo em instantes."
