@@ -240,6 +240,6 @@ def test_prompt_do_extrator_tem_as_categorias_do_modelo():
 
 def test_menu_continua_valido():
     comandos = comandos_do_bot(multiusuario=True)
-    assert {c["command"] for c in comandos} >= {"google", "criar_planilha", "help"}
+    assert {c["command"] for c in comandos} >= {"conectar_google", "criar_planilha", "help"}
     for comando in comandos:
         assert comando["command"].replace("_", "").isalnum()
