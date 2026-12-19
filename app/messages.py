@@ -190,6 +190,18 @@ MSG_CRIAR_PLANILHA_ANO = (
 )
 MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
 MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"
+MSG_CALLBACK_CONFIRME_ANO = "Confirme a planilha de {ano}"
+MSG_PLANILHA_PRINCIPAL_ANO = (
+    "📌 Como já estamos em {ano}, a planilha de {ano} passou a ser a sua planilha principal."
+)
+MSG_DATA_OUTRO_ANO = (
+    "🗓️ A data desse gasto é de <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>, então não gravei nada.\n\n"
+    "Se a data estiver errada, me diga a certa (ex.: <i>a data era 15/01</i>). "
+    "Se o gasto é mesmo de {ano}, envie /trocar_planilha para usar a planilha de {ano} "
+    "e depois confirme de novo."
+)
+MSG_CALLBACK_DATA_OUTRO_ANO = "A data é de outro ano: veja a mensagem"
 
 # --- Feedback sempre (T41) ---
 MSG_CRIANDO_PLANILHA = (

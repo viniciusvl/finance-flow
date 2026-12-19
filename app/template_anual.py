@@ -163,6 +163,9 @@ class ParcelasOutroAno(Exception):
             for parcela in parcelas
         ]
         self.anos_futuros = sorted(a for a in parcelas_por_ano if a > ano_atual)
+        # Anos antes do da planilha: não há planilha "anterior" para criar; o bot pede para
+        # corrigir a data ou trocar de planilha.
+        self.anos_anteriores = sorted(a for a in parcelas_por_ano if a < ano_atual)
         super().__init__(f"compra com {len(self.parcelas_futuras)} parcela(s) fora de {ano_atual}")
 
     @property

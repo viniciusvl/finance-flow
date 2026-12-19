@@ -24,7 +24,9 @@ from app.messages import (
     BOTAO_ESCOLHER,
     BOTAO_PLANILHA,
     MSG_CALLBACK_CANCELLED,
+    MSG_CALLBACK_CONFIRME_ANO,
     MSG_CALLBACK_CRIANDO,
+    MSG_CALLBACK_DATA_OUTRO_ANO,
     MSG_CALLBACK_SAVED,
     MSG_CANCELLED,
     MSG_CHAT_FALHOU,
@@ -35,6 +37,7 @@ from app.messages import (
     MSG_CRIANDO_PLANILHA,
     MSG_CRIAR_PLANILHA_ANO,
     MSG_CRIAR_PLANILHA_FALHA,
+    MSG_DATA_OUTRO_ANO,
     MSG_DESCONECTADO,
     MSG_ERRO_INESPERADO,
     MSG_ESCOLHER_PLANILHA,
@@ -56,6 +59,7 @@ from app.messages import (
     MSG_PLANILHA_ANO_JA_EXISTE,
     MSG_PLANILHA_CRIADA,
     MSG_PLANILHA_FORMATO,
+    MSG_PLANILHA_PRINCIPAL_ANO,
     MSG_PRECISA_CONECTAR,
     MSG_RECONECTAR,
     MSG_ROUTER_FAILED,
@@ -488,9 +492,7 @@ class BotService:
         try:
             await self._gravar(pendente, sender, pendente.id)
         except ParcelasOutroAno as exc:
-            await self._pedir_aprovacao_ano(
-                chat_id, None, pendente.id, exc.ano_atual, exc.ano_futuro
-            )
+            await self._pedir_aprovacao_ano(chat_id, None, pendente.id, exc)
             return
         except LayoutNaoSuportado:
             logger.exception("Planilha do usuário em formato não suportado")
@@ -595,7 +597,10 @@ class BotService:
             return True
         texto = MSG_CRIAR_PLANILHA_ANO if url else MSG_PLANILHA_ANO_JA_EXISTE
         link = url or sheet_url(sheet_id)
-        await self._enviar_link(chat_id, texto.format(ano=ano + 1, url=link), link, BOTAO_PLANILHA)
+        texto = texto.format(ano=ano + 1, url=link)
+        if await self._promover_ano_corrente(user_id, ano + 1, sheet_id):
+            texto += "\n\n" + MSG_PLANILHA_PRINCIPAL_ANO.format(ano=ano + 1)
+        await self._enviar_link(chat_id, texto, link, BOTAO_PLANILHA)
         return True
 
     async def _usar_planilha(self, chat_id: int, user_id: int, trocar: bool = False) -> None:
@@ -906,12 +911,8 @@ class BotService:
         try:
             await self._gravar(pendente, sender, pending_id)
         except ParcelasOutroAno as exc:
-            await self._pedir_aprovacao_ano(
-                chat_id, message_id, pending_id, exc.ano_atual, exc.ano_futuro
-            )
-            await self.telegram.answer_callback_query(
-                callback_id, f"Confirme a planilha de {exc.ano_futuro}"
-            )
+            resposta = await self._pedir_aprovacao_ano(chat_id, message_id, pending_id, exc)
+            await self.telegram.answer_callback_query(callback_id, resposta)
             return
         except SheetMissing:
             logger.exception("Planilha do usuário não existe mais")
@@ -935,22 +936,48 @@ class BotService:
         await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_SAVED)
 
     async def _pedir_aprovacao_ano(
-        self,
-        chat_id: int,
-        message_id: Any,
-        pending_id: str,
-        ano_atual: int,
-        ano_futuro: int | None,
-    ) -> None:
-        """Explica a virada de ano e pede aprovação para criar a planilha seguinte (T39)."""
-        if ano_futuro is None:
-            return
-        texto = MSG_PARCELAS_OUTRO_ANO.format(ano=ano_futuro, ano_atual=ano_atual)
-        teclado = proximo_ano_keyboard(pending_id, ano_futuro)
+        self, chat_id: int, message_id: Any, pending_id: str, exc: ParcelasOutroAno
+    ) -> str:
+        """Explica a virada de ano e pede aprovação para criar a planilha seguinte (T39).
+
+        Data de um ano **anterior** ao da planilha não tem planilha para criar: explica e
+        mantém o pendente para a pessoa corrigir a data (ou trocar de planilha). Devolve o
+        texto curto para responder o callback.
+        """
+        if exc.anos_anteriores or exc.ano_futuro is None:
+            await self._avisar_data_outro_ano(chat_id, exc)
+            return MSG_CALLBACK_DATA_OUTRO_ANO
+        texto = MSG_PARCELAS_OUTRO_ANO.format(ano=exc.ano_futuro, ano_atual=exc.ano_atual)
+        teclado = proximo_ano_keyboard(pending_id, exc.ano_futuro)
         if message_id is not None:
             await self.telegram.edit_message_text(chat_id, message_id, texto, reply_markup=teclado)
-            return
-        await self.telegram.send_message(chat_id, texto, reply_markup=teclado)
+        else:
+            await self.telegram.send_message(chat_id, texto, reply_markup=teclado)
+        return MSG_CALLBACK_CONFIRME_ANO.format(ano=exc.ano_futuro)
+
+    async def _avisar_data_outro_ano(self, chat_id: int, exc: ParcelasOutroAno) -> None:
+        """Gasto com data num ano anterior ao da planilha: pede para corrigir a data."""
+        ano = exc.anos_anteriores[0] if exc.anos_anteriores else min(exc.parcelas_por_ano)
+        await self._responder(chat_id, MSG_DATA_OUTRO_ANO.format(ano=ano, ano_atual=exc.ano_atual))
+
+    async def _promover_ano_corrente(self, t_id: int, ano: int, sheet_id: str) -> bool:
+        """Planilha de `ano` vira a principal quando `ano` já é o ano corrente (virada).
+
+        Antes da virada (ex.: dezembro criando a do ano seguinte), nada muda.
+        """
+        if self.users is None or self.sheets is None:
+            return False
+        agora = self.clock()
+        if agora.tzinfo is not None:
+            agora = agora.astimezone(ZoneInfo(self.timezone))
+        if ano != agora.year:
+            return False
+        if await asyncio.to_thread(self.users.get_sheet, t_id) == sheet_id:
+            return False
+        await asyncio.to_thread(self.users.set_sheet, t_id, sheet_id)
+        self.sheets.forget(t_id)
+        logger.info("Planilha de %s virou a principal do usuário %s", ano, t_id)
+        return True
 
     async def _aprovar_ano(
         self, callback_id: str, chat_id: int, message_id: Any, pending_id: str, pendente: Any
@@ -971,11 +998,19 @@ class BotService:
             await self.telegram.answer_callback_query(callback_id, MSG_SAVE_FAILED)
             return
 
-        futuros = {ano: parcelas for ano, parcelas in por_ano.items() if ano != ano_atual}
+        anteriores = sorted(ano for ano in por_ano if ano < ano_atual)
+        if anteriores:
+            # Mesma regra de `ParcelasOutroAno.anos_futuros`: só se cria planilha de ano à frente.
+            await self.telegram.answer_callback_query(callback_id, MSG_CALLBACK_DATA_OUTRO_ANO)
+            await self._avisar_data_outro_ano(chat_id, ParcelasOutroAno(ano_atual, por_ano))
+            return
+        futuros = {ano: parcelas for ano, parcelas in por_ano.items() if ano > ano_atual}
         ano_futuro = min(futuros) if futuros else ano_atual
         await self.telegram.answer_callback_query(
             callback_id, MSG_CALLBACK_CRIANDO.format(ano=ano_futuro)
         )
+        atual_id = self.users.get_sheet(pendente.user_id)
+        principal: int | None = None
         try:
             atuais = por_ano.get(ano_atual, [])
             if atuais:
@@ -998,6 +1033,8 @@ class BotService:
                     criadas[ano] = url_nova
                 else:
                     existentes[ano] = sheet_url(sheet_id)
+                if await self._promover_ano_corrente(pendente.user_id, ano, sheet_id):
+                    principal = ano
         except Exception:  # noqa: BLE001 - mantém o pendente para nova tentativa
             logger.exception("Falha ao gravar as parcelas de outro ano")
             texto = MSG_PLANILHA_ANO_FALHA.format(ano=ano_futuro)
@@ -1006,7 +1043,6 @@ class BotService:
 
         self.store.delete(pending_id)
         self._marcar_confirmado(pending_id)
-        atual_id = self.users.get_sheet(pendente.user_id)
         texto = format_registrado(pagamento)
         if criadas:
             ano = min(criadas)
@@ -1021,6 +1057,8 @@ class BotService:
             texto += "\n\n" + MSG_PLANILHA_ANO_EXISTENTE.format(
                 ano=ano, url=existentes[ano], ano_atual=ano_atual
             )
+        if principal is not None:
+            texto += "\n\n" + MSG_PLANILHA_PRINCIPAL_ANO.format(ano=principal)
         await self.telegram.edit_message_text(chat_id, message_id, texto)
         await self._lembrar(chat_id, "assistant", texto)
 
