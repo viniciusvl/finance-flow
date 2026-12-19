@@ -2,6 +2,8 @@
 
 ## Não lançado (develop)
 
+## 0.4.0 — 2026-12-19
+
 - **Planilha criada a partir do modelo** (T41): "criar planilha" gera uma cópia fiel da
   planilha modelo (`SHEET_TEMPLATE_ID`), com as áreas de preenchimento limpas. O nome segue o
   padrão "ANO - Controle de gastos".
