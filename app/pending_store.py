@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -41,11 +42,12 @@ class PendingStore:
         db_path: str,
         ttl_seconds: int = 86400,
         clock: Callable[[], float] = time.time,
-        model: type[BaseModel] = Expense,
+        model: Any = Expense,
     ) -> None:
         self.db_path = db_path
         self.ttl_seconds = ttl_seconds
         self.clock = clock
+        # Classe com `model_validate_json` (ex.: `Pagamento` ou `RegistroPendente`, T42).
         self.model = model
 
     def init(self) -> None:
