@@ -26,6 +26,8 @@ COMANDOS_MULTIUSUARIO: tuple[Comando, ...] = (
     Comando("planilha", "Ver o link da sua planilha"),
     Comando("desconectar", "Desconectar a sua conta Google"),
     Comando("novo", "Começar uma conversa nova"),
+    Comando("financas", "💰 Usar o sistema de Finanças"),
+    Comando("calendario", "📅 Usar o sistema de Calendário"),
     Comando("help", "Ajuda e comandos disponíveis"),
 )
 
