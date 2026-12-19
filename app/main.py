@@ -257,7 +257,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
     credentials = CredentialProvider(users, oauth)
     user_sheets = UserSheets(credentials, users, schema)
     picker = SheetPickerService(
-        credentials, users, user_sheets, sessions, schema, settings.base_path
+        credentials, users, user_sheets, sessions, schema, settings.public_base_url
     )
     return _Multiusuario(
         schema=schema,
@@ -298,6 +298,9 @@ def _build_login_deps(
     async def notify(t_id: int, texto: str) -> None:
         await telegram.send_message(t_id, texto)
 
+    async def notify_botao(t_id: int, texto: str, teclado: dict | None) -> None:
+        await telegram.send_message(t_id, texto, reply_markup=teclado)
+
     return LoginDeps(
         states=partes.states,
         oauth=partes.oauth,
@@ -305,6 +308,7 @@ def _build_login_deps(
         sessions=partes.sessions,
         creator=partes.creator,
         notify=notify,
+        notify_botao=notify_botao,
         base_path=base_path,
         picker=getattr(partes, "picker", None),
         google_client_id=settings.google_oauth_client_id if settings else "",

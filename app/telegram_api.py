@@ -41,6 +41,17 @@ def proximo_ano_keyboard(pending_id: str, ano: int) -> dict[str, Any]:
     }
 
 
+def link_keyboard(rotulo: str, url: str) -> dict[str, Any] | None:
+    """Botão que abre ``url`` ao tocar; `None` se o link não for https.
+
+    O Telegram recusa botões de URL com endereços locais/sem domínio; nesses casos a
+    mensagem segue só com o link no texto.
+    """
+    if not url.startswith("https://"):
+        return None
+    return {"inline_keyboard": [[{"text": rotulo, "url": url}]]}
+
+
 class TelegramClient:
     def __init__(
         self,
