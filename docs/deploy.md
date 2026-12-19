@@ -498,3 +498,33 @@ O `down` remove containers e a rede do projeto `finance-flow` (os dados em
 `deleteWebhook` do Telegram
 (`curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/deleteWebhook"`) para o
 bot parar de receber updates.
+
+## Deploy automático (CI/CD)
+
+Não é preciso entrar no servidor: **todo merge na `main` sobe sozinho**.
+
+1. O merge na `main` dispara o **CI** (lint, testes, evals).
+2. Se o CI passar, o workflow **Deploy** (`.github/workflows/deploy.yml`):
+   - empacota o commit (`git archive`) e copia para o servidor por SSH;
+   - roda `deploy/remote_deploy.sh`, que faz **backup** do código atual
+     (`/opt/finance-flow-backup-anterior.tgz`), extrai a versão nova **sem tocar** em `.env`,
+     `data/` e `secrets/`, refaz o container e espera o `/health`;
+   - se o health falhar, faz **rollback** para a versão anterior e o workflow fica vermelho;
+   - por fim, confere o health público.
+3. A versão no ar fica registrada em `/opt/finance-flow/.deployed` (`commit:<sha>`).
+
+Deploy manual de qualquer branch: **Actions → Deploy → Run workflow** (ou
+`gh workflow run Deploy --ref <branch>`).
+
+Configuração (ambiente `producao` do GitHub):
+
+| Nome | Tipo | Conteúdo |
+|---|---|---|
+| `DEPLOY_SSH_KEY` | secret | chave privada **só de deploy** (ed25519), autorizada em `~ec2-user/.ssh/authorized_keys` com o comentário `github-actions-deploy-finance-flow` |
+| `DEPLOY_KNOWN_HOSTS` | secret | `ssh-keyscan agents.viniciusvl.com` (o SSH confere a identidade do servidor) |
+| `DEPLOY_HOST` / `DEPLOY_USER` | variável | `agents.viniciusvl.com` / `ec2-user` |
+| `PUBLIC_HEALTH_URL` | variável | `https://agents.viniciusvl.com/finance-flow/health` |
+
+Para revogar o acesso do GitHub, apague essa linha do `authorized_keys`. Variáveis novas do
+`.env` continuam sendo adicionadas à mão no servidor (o deploy nunca sobrescreve o `.env`).
+
