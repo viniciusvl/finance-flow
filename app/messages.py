@@ -208,6 +208,7 @@ MSG_CRIANDO_PLANILHA = (
     "⏳ Criando a sua planilha no seu Google Drive a partir do modelo. "
     "Isso leva alguns segundos; eu aviso aqui quando terminar."
 )
+MSG_JA_CRIANDO = "⏳ Já estou criando a sua planilha, aguarde um instante."
 MSG_ERRO_INESPERADO = (
     "⚠️ Algo deu errado do meu lado e não consegui concluir o que você pediu. "
     "Já registrei o erro. Tente de novo em instantes."

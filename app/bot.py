@@ -14,10 +14,12 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from app import sheet_recovery
+from app.annual_sheet import PlanilhaEmCriacao
 from app.chat_agent import ChatError
 from app.domain import _normalize_key
 from app.extractor import ExtractionError
 from app.google_credentials import ReconnectRequired
+from app.idempotency import CONCLUIDO, EXECUTADO, executar_uma_vez
 from app.memory import Context
 from app.messages import (
     BOTAO_CONECTAR,
@@ -44,6 +46,7 @@ from app.messages import (
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
     MSG_HELP,
+    MSG_JA_CRIANDO,
     MSG_LEITURA_FAILED,
     MSG_NAO_CONECTADO,
     MSG_NOT_EXPENSE,
@@ -235,6 +238,7 @@ class BotService:
         picker: Any = None,
         cloner: Any = None,
         expiraveis: Sequence[Any] = (),
+        idempotency: Any = None,
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -263,6 +267,8 @@ class BotService:
         # Stores com `purge_expired()` (states de OAuth, sessões de setup...): limpos junto
         # com as conversas, no máximo 1x por hora.
         self.expiraveis = tuple(expiraveis)
+        # Chaves de idempotência das ações que criam planilhas (toque/comando repetido).
+        self.idempotency = idempotency
         # Ids confirmados com sucesso e o instante da confirmação (toque duplo).
         self._confirmados: dict[str, datetime] = {}
         # Instante da última limpeza das conversas expiradas (no máximo 1x por hora).
@@ -560,10 +566,26 @@ class BotService:
         if self.creator is None:
             await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
             return
-        if self.users is not None and self.users.get_sheet(user_id) is None:
-            await self.telegram.send_message(chat_id, MSG_CRIANDO_PLANILHA)
-        try:
+        criada = False
+
+        async def criar() -> str:
+            nonlocal criada
+            if self.users is not None and self.users.get_sheet(user_id) is None:
+                await self.telegram.send_message(chat_id, MSG_CRIANDO_PLANILHA)
             sheet_id, criada = await self.creator.ensure_sheet(user_id)
+            return sheet_id
+
+        chave = f"cmd:{user_id}:criar:{self.clock().year}"
+        try:
+            execucao = await executar_uma_vez(
+                self.idempotency,
+                chave,
+                user_id,
+                criar,
+                ainda_valido=lambda resultado: (
+                    self.users is None or self.users.get_sheet(user_id) == resultado
+                ),
+            )
         except ReconnectRequired:
             logger.exception("Usuário sem acesso ao Google ao criar a planilha")
             await self.telegram.send_message(chat_id, MSG_RECONECTAR)
@@ -572,7 +594,10 @@ class BotService:
             logger.exception("Falha ao criar a planilha")
             await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
             return
-        link = sheet_url(sheet_id)
+        if execucao.em_andamento:
+            await self.telegram.send_message(chat_id, MSG_JA_CRIANDO)
+            return
+        link = sheet_url(execucao.resultado or "")
         texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
         await self._enviar_link(chat_id, texto.format(url=link), link, BOTAO_PLANILHA)
 
@@ -591,6 +616,9 @@ class BotService:
             return False
         try:
             sheet_id, url = await self.cloner.garantir_para_ano(user_id, ano + 1)
+        except PlanilhaEmCriacao:
+            await self.telegram.send_message(chat_id, MSG_JA_CRIANDO)
+            return True
         except Exception:  # noqa: BLE001 - falha do Google vira aviso
             logger.exception("Falha ao criar a planilha do ano seguinte")
             await self.telegram.send_message(chat_id, MSG_PLANILHA_ANO_FALHA.format(ano=ano + 1))
@@ -1006,19 +1034,21 @@ class BotService:
             return
         futuros = {ano: parcelas for ano, parcelas in por_ano.items() if ano > ano_atual}
         ano_futuro = min(futuros) if futuros else ano_atual
-        await self.telegram.answer_callback_query(
-            callback_id, MSG_CALLBACK_CRIANDO.format(ano=ano_futuro)
-        )
         atual_id = self.users.get_sheet(pendente.user_id)
         principal: int | None = None
-        try:
+        criadas: dict[int, str] = {}
+        existentes: dict[int, str] = {}
+
+        async def gravar_nos_anos() -> str:
+            nonlocal principal
+            await self.telegram.answer_callback_query(
+                callback_id, MSG_CALLBACK_CRIANDO.format(ano=ano_futuro)
+            )
             atuais = por_ano.get(ano_atual, [])
             if atuais:
                 await self.sheets.append_parcelas(
                     pendente.user_id, pagamento, atuais, pagamento.quant_parcelas
                 )
-            criadas: dict[int, str] = {}
-            existentes: dict[int, str] = {}
             for ano in sorted(futuros):
                 sheet_id, url_nova = await self.cloner.garantir_para_ano(pendente.user_id, ano)
                 await self.cloner.gravar_parcelas(
@@ -1035,10 +1065,25 @@ class BotService:
                     existentes[ano] = sheet_url(sheet_id)
                 if await self._promover_ano_corrente(pendente.user_id, ano, sheet_id):
                     principal = ano
+            return atual_id or ""
+
+        # Toques repetidos no mesmo botão "Criar planilha de {ano}" usam a mesma chave.
+        chave = f"cb:{pendente.user_id}:{message_id}:prox:{pending_id}"
+        try:
+            execucao = await executar_uma_vez(
+                self.idempotency, chave, pendente.user_id, gravar_nos_anos
+            )
+        except PlanilhaEmCriacao:
+            await self.telegram.send_message(chat_id, MSG_JA_CRIANDO)
+            return
         except Exception:  # noqa: BLE001 - mantém o pendente para nova tentativa
             logger.exception("Falha ao gravar as parcelas de outro ano")
             texto = MSG_PLANILHA_ANO_FALHA.format(ano=ano_futuro)
             await self.telegram.send_message(chat_id, texto)
+            return
+        if execucao.estado != EXECUTADO:
+            resposta = MSG_CALLBACK_SAVED if execucao.estado == CONCLUIDO else MSG_JA_CRIANDO
+            await self.telegram.answer_callback_query(callback_id, resposta)
             return
 
         self.store.delete(pending_id)
