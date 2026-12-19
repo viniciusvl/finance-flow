@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Deploy no servidor (executado pelo GitHub Actions via SSH).
 #
-# Uso: bash remote_deploy.sh <commit> <arquivo.tar>
+# Uso: bash remote_deploy.sh <commit> <arquivo.tar> [arquivo.env]
 #   <arquivo.tar> = `git archive` do commit, já copiado para o servidor.
+#   [arquivo.env] = .env gerado dos GitHub Secrets (ambiente `producao`); substitui o atual.
 #
-# Passos: backup do código atual -> extrai a versão nova (sem tocar em .env, data/ e
-# secrets/) -> rebuild do container -> health check. Se o health falhar, restaura o
+# Passos: backup do código e do .env atuais -> extrai a versão nova (sem tocar em data/ e
+# secrets/) -> instala o .env novo -> rebuild do container -> health check. Se o health falhar, restaura o
 # backup e sobe a versão anterior de novo (rollback) e termina com erro.
 set -euo pipefail
 
 COMMIT="$1"
 TARBALL="$2"
+ENV_FILE="${3:-}"
 APP_DIR="${APP_DIR:-/opt/finance-flow}"
 BACKUP="${APP_DIR}-backup-anterior.tgz"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3030/health}"
@@ -35,6 +37,12 @@ sudo tar czf "$BACKUP" --exclude="$(basename "$APP_DIR")/data" -C "$(dirname "$A
 log "extraindo a versão nova"
 sudo tar xf "$TARBALL" -C "$APP_DIR" --exclude=.env --exclude='data/*' --exclude='secrets/*'
 rm -f "$TARBALL"
+
+if [ -n "$ENV_FILE" ]; then
+  log "instalando o .env gerado dos GitHub Secrets"
+  sudo install -m 600 -o "$(id -un)" -g "$(id -gn)" "$ENV_FILE" "$APP_DIR/.env"
+  rm -f "$ENV_FILE"
+fi
 
 log "rebuild do container"
 cd "$APP_DIR"
