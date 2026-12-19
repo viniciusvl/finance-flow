@@ -7,7 +7,7 @@ Spec: specs/tasks/T16-bot-flow-v2.md
 import asyncio
 import html
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -225,6 +225,7 @@ class BotService:
         creator: Any = None,
         picker: Any = None,
         cloner: Any = None,
+        expiraveis: Sequence[Any] = (),
     ) -> None:
         self.telegram = telegram
         self.transcriber = transcriber
@@ -250,6 +251,9 @@ class BotService:
         # Agente conversacional (T32): sem `memory`/`chat_agent`, comportamento da T26.
         self.memory = memory
         self.chat_agent = chat_agent
+        # Stores com `purge_expired()` (states de OAuth, sessões de setup...): limpos junto
+        # com as conversas, no máximo 1x por hora.
+        self.expiraveis = tuple(expiraveis)
         # Ids confirmados com sucesso e o instante da confirmação (toque duplo).
         self._confirmados: dict[str, datetime] = {}
         # Instante da última limpeza das conversas expiradas (no máximo 1x por hora).
@@ -666,16 +670,27 @@ class BotService:
             return Context(summary=None, recent=())
 
     def _purgar_memoria(self) -> None:
-        """Limpa as conversas expiradas, no máximo uma vez por hora (pelo `clock`)."""
-        if self.memory is None:
+        """Limpa os registros expirados, no máximo uma vez por hora (pelo `clock`).
+
+        Conversas (memória), gastos pendentes e os stores de `expiraveis` (states de OAuth,
+        sessões de setup...). Falhas só geram aviso.
+        """
+        stores: list[Any] = []
+        if self.memory is not None:
+            stores.append(self.memory.store)
+        if hasattr(self.store, "purge_expired"):
+            stores.append(self.store)
+        stores.extend(self.expiraveis)
+        if not stores:
             return
         agora = self.clock()
         if self._ultimo_purge is not None and agora - self._ultimo_purge < timedelta(hours=1):
             return
-        try:
-            self.memory.store.purge_expired()
-        except Exception:  # noqa: BLE001 - limpeza não pode derrubar o atendimento
-            logger.warning("Falha ao limpar conversas expiradas")
+        for store in stores:
+            try:
+                store.purge_expired()
+            except Exception:  # noqa: BLE001 - limpeza não pode derrubar o atendimento
+                logger.warning("Falha ao limpar registros expirados (%s)", type(store).__name__)
         self._ultimo_purge = agora
 
     async def _handle_escrita(

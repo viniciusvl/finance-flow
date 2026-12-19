@@ -190,6 +190,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         creator=partes.creator,
         picker=partes.picker,
         cloner=cloner,
+        expiraveis=(partes.states, partes.sessions),
     )
 
 
