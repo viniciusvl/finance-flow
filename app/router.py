@@ -1,5 +1,6 @@
-"""Roteador de intenção (escrita / leitura / outro) usando o Jev (TypeSafe), com fallback no
-DeepSeek. Spec: specs/tasks/T12-intent-router.md
+"""Roteador de intenção (escrita / entrada / investimento / leitura / outro) usando o Jev
+(TypeSafe), com fallback no DeepSeek. Specs: specs/tasks/T12-intent-router.md e
+specs/tasks/T42-entradas-investimentos-saldo.md
 """
 
 import asyncio
@@ -27,7 +28,9 @@ _CODE_FENCE_RE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n?(.*?)\n?```$", re.DOTALL)
 
 
 class Intencao(StrEnum):
-    ESCRITA = "escrita"
+    ESCRITA = "escrita"  # gasto: dinheiro que saiu
+    ENTRADA = "entrada"  # dinheiro que entrou na conta (T42)
+    INVESTIMENTO = "investimento"  # valor guardado/investido no mês (T42)
     LEITURA = "leitura"
     OUTRO = "outro"
 

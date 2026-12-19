@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     memory_max_context_chars: int = 6000
     chat_enabled: bool = True
 
+    # Hub com o calendar-flow: URL do POST /hub/update e segredo compartilhado (vazios = o
+    # /calendario avisa que está indisponível). Prefixo de toda mensagem enviada por Finanças.
+    calendar_hub_url: str = ""
+    hub_shared_secret: str = ""
+    mensagem_prefixo: str = "💰 <b>Finanças</b>\n"
+
     @field_validator("allowed_user_ids", mode="before")
     @classmethod
     def _split_ids(cls, value: object) -> object:

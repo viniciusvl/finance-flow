@@ -227,6 +227,14 @@ class UserRepository:
             cursor = conn.execute("DELETE FROM users WHERE t_id = ?", (t_id,))
         return cursor.rowcount > 0
 
+    def list_conectados(self) -> list[int]:
+        """`t_id` de quem tem conta Google conectada (tokens) e planilha (lembrete, T42)."""
+        with closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT s.t_id FROM sheets s JOIN tokens t ON t.t_id = s.t_id ORDER BY s.t_id"
+            ).fetchall()
+        return [row[0] for row in rows]
+
     def count_users(self) -> int:
         with closing(self._connect()) as conn:
             return conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
