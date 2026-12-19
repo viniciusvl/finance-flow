@@ -3,7 +3,10 @@
 Spec: specs/tasks/T23-rotas-login.md
 """
 
+from __future__ import annotations
+
 import html
+import json
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -23,11 +26,13 @@ from app.google_oauth import (
 from app.messages import (
     MSG_CONEXAO_CANCELADA,
     MSG_CONTA_RECONECTADA,
+    MSG_PLANILHA_CONECTADA,
     MSG_PLANILHA_CRIADA,
 )
 from app.oauth_state import OAuthStateStore
 from app.setup_session import SetupSessionStore
 from app.sheet_creator import sheet_url
+from app.sheet_picker import SheetInvalida, extrair_sheet_id
 from app.sheets import SheetsError
 from app.users import UserRepository
 
@@ -54,6 +59,12 @@ class SheetCreatorGateway(Protocol):
     async def ensure_sheet(self, t_id: int) -> tuple[str, bool]: ...
 
 
+class SheetPickerGateway(Protocol):
+    """O que as rotas precisam do Picker (T37)."""
+
+    async def selecionar(self, t_id: int, sheet_id: str) -> str: ...
+
+
 @dataclass
 class LoginDeps:
     """Dependências injetadas nas rotas (fakes nos testes)."""
@@ -65,6 +76,11 @@ class LoginDeps:
     creator: SheetCreatorGateway
     notify: Callable[[int, str], Awaitable[None]]
     base_path: str = ""
+    # Google Picker (T37): sem picker ou sem API key, a tela avisa que não está configurada.
+    picker: SheetPickerGateway | None = None
+    google_client_id: str = ""
+    google_api_key: str = ""
+    google_project_number: str = ""
 
 
 def _page(titulo: str, corpo: str, status_code: int) -> HTMLResponse:
@@ -94,8 +110,9 @@ def _redirect(url: str, status_code: int) -> RedirectResponse:
 def _link_expirado() -> HTMLResponse:
     return _page(
         "Link expirado",
-        "<p>Este link expirou ou já foi usado.</p>"
-        "<p>Envie <code>/conectar</code> no Telegram para gerar um novo.</p>",
+        "<p>Este link venceu, já foi usado ou foi substituído por um link mais novo "
+        "(só o último link que você pediu funciona).</p>"
+        "<p>Envie <code>/conectar_google</code> no Telegram para gerar um novo.</p>",
         400,
     )
 
@@ -108,6 +125,85 @@ def _form_criar(token: str, rotulo: str, base_path: str = "") -> str:
         f'<button type="submit">{html.escape(rotulo)}</button>'
         "</form>"
     )
+
+
+def _picker_page(deps: LoginDeps, token: str, erro: str | None = None) -> HTMLResponse:
+    """Página com Google Picker para escolher uma planilha existente (T37)."""
+    base = deps.base_path
+    config = {
+        "clientId": deps.google_client_id,
+        "apiKey": deps.google_api_key,
+        "appId": deps.google_project_number,
+        "action": f"{base}/planilha/selecionar",
+    }
+    aviso = f'<p class="erro">{html.escape(erro)}</p>' if erro else ""
+    pagina = f"""<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escolher planilha</title>
+</head>
+<body>
+<main>
+<h1>Escolha a sua planilha</h1>
+<p>Selecione no Google Drive a planilha de gastos que você já usa.</p>
+{aviso}
+<p><button id="escolher" type="button">Escolher planilha no Google Drive</button></p>
+<p id="mensagem"></p>
+<form id="form-selecionar" method="post" action="{config["action"]}">
+<input type="hidden" name="s" value="{html.escape(token)}">
+<input type="hidden" name="sheet_id" value="">
+</form>
+<p><a href="{base}/planilha/nova?s={html.escape(token)}">Prefiro criar uma planilha nova</a></p>
+</main>
+<script src="https://apis.google.com/js/api.js"></script>
+<script src="https://accounts.google.com/gsi/client"></script>
+<script>
+const CONFIG = {json.dumps(config)};
+function iniciarPicker() {{
+  gapi.load('picker', {{callback: function () {{
+    document.getElementById('escolher').addEventListener('click', pedirToken);
+  }}}});
+}}
+function pedirToken() {{
+  document.getElementById('mensagem').textContent = 'Abrindo o Google…';
+  const cliente = google.accounts.oauth2.initTokenClient({{
+    client_id: CONFIG.clientId,
+    scope: 'https://www.googleapis.com/auth/drive.file',
+    callback: function (resposta) {{
+      if (!resposta || !resposta.access_token) {{
+        document.getElementById('mensagem').textContent = 'Não consegui autorizar o Google.';
+        return;
+      }}
+      abrirPicker(resposta.access_token);
+    }}
+  }});
+  cliente.requestAccessToken();
+}}
+function abrirPicker(token) {{
+  document.getElementById('mensagem').textContent = '';
+  const view = new google.picker.DocsView(google.picker.ViewId.SPREADSHEETS);
+  const builder = new google.picker.PickerBuilder()
+    .addView(view)
+    .setOAuthToken(token)
+    .setDeveloperKey(CONFIG.apiKey)
+    .setCallback(escolhida);
+  if (CONFIG.appId) builder.setAppId(CONFIG.appId);
+  builder.build().setVisible(true);
+}}
+function escolhida(dados) {{
+  if (!dados || dados.action !== google.picker.Action.PICKED) return;
+  const doc = dados.docs[0];
+  const form = document.getElementById('form-selecionar');
+  form.sheet_id.value = doc.id;
+  form.submit();
+}}
+iniciarPicker();
+</script>
+</body>
+</html>"""
+    return HTMLResponse(pagina, status_code=200, headers=_SECURITY_HEADERS)
 
 
 def build_login_router(deps: LoginDeps) -> APIRouter:
@@ -146,7 +242,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Conexão cancelada",
                 "<p>Você cancelou a conexão com o Google.</p>"
-                "<p>Envie <code>/conectar</code> no Telegram quando quiser tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> no Telegram quando quiser tentar "
+                "de novo.</p>",
                 200,
             )
 
@@ -161,7 +258,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 "Permissão necessária",
                 "<p>Para criar a planilha, é preciso dar permissão de acesso aos arquivos "
                 "do seu Google Drive.</p>"
-                "<p>Envie <code>/conectar</code> e aceite essa permissão.</p>",
+                "<p>Envie <code>/conectar_google</code> e aceite essa permissão.</p>",
                 400,
             )
         except OAuthTemporaryError:
@@ -169,7 +266,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Tente novamente",
                 "<p>O Google está indisponível agora.</p>"
-                "<p>Tente novamente em instantes enviando <code>/conectar</code>.</p>",
+                "<p>Tente novamente em instantes enviando <code>/conectar_google</code>.</p>",
                 503,
             )
         except OAuthError:
@@ -177,7 +274,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Não foi possível concluir o login",
                 "<p>Não foi possível concluir o login com o Google.</p>"
-                "<p>Envie <code>/conectar</code> para tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> para tentar de novo.</p>",
                 400,
             )
 
@@ -186,7 +283,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Não foi possível concluir o login",
                 "<p>Não foi possível concluir o login com o Google.</p>"
-                "<p>Envie <code>/conectar</code> para tentar de novo.</p>",
+                "<p>Envie <code>/conectar_google</code> para tentar de novo.</p>",
                 400,
             )
 
@@ -219,7 +316,59 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
         return _page(
             "Criar sua planilha",
             "<p>Vamos criar a planilha <b>Controle de gastos</b> no seu Google Drive.</p>"
-            + _form_criar(info.token, "Criar planilha", deps.base_path),
+            + _form_criar(info.token, "Criar planilha", deps.base_path)
+            + "<p>Já tem uma planilha? "
+            f'<a href="{deps.base_path}/planilha/escolher?s={html.escape(info.token)}">'
+            "Usar uma planilha existente</a></p>",
+            200,
+        )
+
+    @router.get("/planilha/escolher")
+    def planilha_escolher(s: Annotated[str | None, Query()] = None) -> Response:
+        """Tela do Google Picker para escolher uma planilha existente (T37)."""
+        info = deps.sessions.peek(s) if s else None
+        if info is None:
+            return _link_expirado()
+        if deps.picker is None or not deps.google_client_id or not deps.google_api_key:
+            return _page(
+                "Picker indisponível",
+                "<p>O bot ainda não está configurado para escolher planilhas existentes.</p>"
+                "<p>Envie <code>/criar_planilha</code> no Telegram para criar uma nova.</p>",
+                503,
+            )
+        return _picker_page(deps, info.token)
+
+    @router.post("/planilha/selecionar")
+    async def planilha_selecionar(
+        s: Annotated[str | None, Form()] = None,
+        sheet_id: Annotated[str | None, Form()] = None,
+    ) -> Response:
+        """Valida a planilha escolhida no Picker e grava o vínculo da pessoa."""
+        info = deps.sessions.consume(s) if s else None
+        if info is None:
+            return _link_expirado()
+        if deps.picker is None:
+            return _page("Picker indisponível", "<p>Tente novamente mais tarde.</p>", 503)
+        try:
+            await deps.picker.selecionar(info.t_id, sheet_id)
+        except SheetInvalida:
+            logger.warning("Planilha escolhida no Picker não é suportada")
+            novo = deps.sessions.create(info.t_id)
+            return _page(
+                "Planilha não suportada",
+                "<p>Não consegui usar a planilha escolhida.</p>"
+                "<p>Ela precisa ser o modelo anual (abas Jan…Dez) ou o modelo antigo "
+                "(aba Gastos).</p>"
+                f'<p><a href="{deps.base_path}/planilha/escolher?s={novo}">'
+                "Escolher outra planilha</a></p>",
+                400,
+            )
+        identificador = extrair_sheet_id(sheet_id) or ""
+        await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=sheet_url(identificador)))
+        return _page(
+            "Planilha conectada",
+            "<p>Sua planilha foi conectada.</p>"
+            "<p>Agora você já pode mandar seus gastos no Telegram.</p>",
             200,
         )
 
@@ -236,8 +385,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             return _page(
                 "Precisa conectar de novo",
                 "<p>O Google não autorizou mais o acesso.</p>"
-                "<p>Envie <code>/conectar</code> no Telegram para conectar a conta de novo e "
-                "depois abra o link que eu enviar.</p>",
+                "<p>Envie <code>/conectar_google</code> no Telegram para conectar a conta "
+                "de novo e depois abra o link que eu enviar.</p>",
                 400,
             )
         except (SheetsError, OAuthTemporaryError):

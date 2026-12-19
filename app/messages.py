@@ -7,8 +7,10 @@ MSG_HELP = (
     "• <i>comprei um tênis de 600 reais em 3x no crédito</i>\n\n"
     "Eu interpreto e peço sua confirmação antes de salvar na planilha. "
     "Também respondo perguntas como <i>quanto gastei esta semana?</i>\n\n"
-    "Comandos: /conectar para ligar a sua planilha do Google, /planilha para ver o link "
-    "dela, /desconectar para desligar a sua conta e /novo para começar uma conversa nova."
+    "Comandos: /conectar_google para ligar a sua conta Google, /criar_planilha "
+    "para criar a planilha, /usar_planilha ou /trocar_planilha para escolher uma que você já "
+    "tem, /planilha para ver o link dela, /desconectar para desligar a sua conta e /novo para "
+    "começar uma conversa nova."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"
@@ -56,7 +58,7 @@ MSG_CONTA_RECONECTADA = (
     "pode seguir mandando seus gastos."
 )
 MSG_CONEXAO_CANCELADA = (
-    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar para tentar de novo."
+    "❌ Conexão com o Google cancelada. Quando quiser, envie /conectar_google para tentar de novo."
 )
 
 # --- Planilha excluída (T29) ---
@@ -75,7 +77,7 @@ MSG_PLANILHA_NAO_RECRIADA = (
     "Tudo bem, não criei uma planilha nova. Quando você me mandar um gasto, eu pergunto de novo."
 )
 MSG_RECONECTAR = (
-    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar para entrar de novo."
+    "🔑 Seu acesso ao Google expirou ou foi removido. Envie /conectar_google para entrar de novo."
 )
 MSG_CALLBACK_PLANILHA_CRIADA = "Planilha criada!"
 MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes."
@@ -83,20 +85,21 @@ MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente d
 # --- Comandos do modo multiusuário (T26) ---
 MSG_CONECTAR = (
     "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
-    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}"
+    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}\n\n"
+    "⏳ O link vale por 10 minutos e só o mais recente funciona: se pedir outro, use o novo."
 )
 MSG_DESCONECTADO = (
     "✅ <b>Conta desconectada.</b>\n\n"
     "Apaguei os acessos guardados aqui. A sua planilha no Google <b>não</b> foi apagada. "
-    "Quando quiser, envie /conectar para ligar de novo."
+    "Quando quiser, envie /conectar_google para ligar de novo."
 )
 MSG_NAO_CONECTADO = (
-    "🤔 Você ainda não tem uma conta conectada. Envie /conectar para ligar a sua planilha."
+    "🤔 Você ainda não tem uma conta conectada. Envie /conectar_google para ligar a sua planilha."
 )
 MSG_SUA_PLANILHA = "📄 Esta é a sua planilha de gastos:\n{url}"
 MSG_PRECISA_CONECTAR = (
     "🔑 Você precisa conectar a sua conta Google para eu gravar e consultar seus gastos. "
-    "Envie /conectar para começar."
+    "Envie /conectar_google para começar."
 )
 
 # --- Agente conversacional (T32) ---
@@ -110,3 +113,80 @@ MSG_CHAT_SEM_CALCULO = (
     "🤔 Ainda não consigo calcular isso com segurança. Posso consultar totais, médias, "
     "comparações e listas de gastos — tente perguntar de outro jeito."
 )
+
+# --- Onboarding antes de processar a mensagem (T35) ---
+MSG_ONBOARDING = (
+    "Olá! Para continuar, você precisa conectar sua conta Google para eu acessar ou criar "
+    "sua planilha de gastos.\n\n"
+    "Para isso, digite o comando /conectar_google.\n"
+    "Depois que logar com o Google, digite /criar_planilha e então conseguirei fazer "
+    "modificações por lá!"
+)
+MSG_ONBOARDING_SEM_PLANILHA = (
+    "Olá! Sua conta Google já está conectada, mas você ainda não tem uma planilha de gastos.\n\n"
+    "Digite /criar_planilha para eu criar a sua planilha e então conseguirei fazer "
+    "modificações por lá!"
+)
+MSG_CRIAR_PLANILHA_FALHA = (
+    "⚠️ Não consegui criar a planilha agora. Tente de novo em instantes com /criar_planilha."
+)
+MSG_PLANILHA_FORMATO = (
+    "⚠️ Conectei a sua planilha, mas não reconheci o formato dela.\n\n"
+    "Ela precisa ser o modelo anual (abas Jan…Dez) ou o modelo antigo (aba Gastos). "
+    "Envie /usar_planilha para escolher outra."
+)
+
+# --- Conectar uma planilha existente (T37) ---
+MSG_ESCOLHER_PLANILHA = (
+    "📄 <b>Vamos usar uma planilha que você já tem.</b>\n\n"
+    "Abra o link abaixo e escolha a planilha no seu Google Drive:\n{url}"
+)
+MSG_TROCAR_PLANILHA = (
+    "🔄 <b>Vamos trocar a sua planilha.</b>\n\n"
+    "Abra o link abaixo e escolha a nova planilha (outro arquivo ou a do ano novo):\n{url}"
+)
+MSG_PLANILHA_CONECTADA = (
+    "✅ <b>Planilha conectada!</b>\n{url}\n\n"
+    "Agora já pode me mandar seus gastos por texto ou áudio."
+)
+MSG_PLANILHA_INVALIDA = (
+    "⚠️ Não consegui usar essa planilha. Ela precisa ser o modelo anual (abas Jan…Dez) "
+    "ou o modelo antigo (aba Gastos). Tente escolher outra."
+)
+
+# --- Correção do gasto pendente (T38) ---
+MSG_CORRECAO_CANCELADA = "❌ Tudo bem, cancelei este gasto. Quando quiser, mande o gasto de novo."
+MSG_CORRECAO_FALHOU = (
+    "😕 Não consegui entender a correção. Pode dizer o que mudar? "
+    "Ex.: <i>o valor era 300, não 30</i> ou <i>foram 6x no cartão</i>."
+)
+MSG_CORRECAO_NAO_ENTENDI = (
+    "🤔 Não entendi o que corrigir. Diga o campo e o novo valor "
+    "(valor, categoria, parcelas, data ou descrição), ou toque em Confirmar/Cancelar."
+)
+
+# --- Virada de ano (T39) ---
+MSG_PARCELAS_OUTRO_ANO = (
+    "🗓️ Essa compra tem parcelas em <b>{ano}</b>, mas a planilha conectada é de "
+    "<b>{ano_atual}</b>.\n\n"
+    "As parcelas de {ano_atual} ficam na planilha atual. Quer que eu crie a planilha de "
+    "{ano} no seu Google Drive (uma cópia do seu modelo) e grave as parcelas de lá?"
+)
+MSG_PARCELAS_OUTRO_ANO_GRAVADAS = (
+    "✅ <b>Parcelas de {ano_atual} gravadas.</b>\n{url_atual}\n\n"
+    "Também criei a planilha de <b>{ano}</b> e gravei as parcelas de lá:\n{url_ano}"
+)
+MSG_PLANILHA_ANO_EXISTENTE = (
+    "🗓️ Usei a planilha de <b>{ano}</b> que já estava salva:\n{url}\n\n"
+    "As parcelas de {ano_atual} ficaram na planilha atual."
+)
+MSG_PLANILHA_ANO_FALHA = (
+    "⚠️ Não consegui criar/gravar na planilha de {ano} agora. "
+    "Tente de novo tocando em Confirmar ou envie /criar_planilha."
+)
+MSG_CRIAR_PLANILHA_ANO = (
+    "✅ <b>Planilha de {ano} criada!</b>\n{url}\n\n"
+    "Ela é uma cópia do seu modelo, com as tabelas de gastos vazias."
+)
+MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
+MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"

@@ -68,35 +68,48 @@ pix"*, *"quanto gastei esta semana?"*, *"quais parcelas ainda faltam?"*.
 Cada pessoa usa **a própria planilha, no próprio Google Drive**. Ninguém precisa criar a
 planilha nem compartilhá-la por e-mail: o bot faz isso no primeiro acesso.
 
-1. No Telegram, envie **`/conectar`** para o bot.
+1. No Telegram, envie **`/conectar_google`** para o bot. O link vale por 10 minutos, e só o
+   mais recente funciona: pedir outro invalida os anteriores.
 2. O bot responde com o botão **Conectar com Google**. Ao tocar, abre o navegador.
 3. Entre com a sua conta Google e autorize. O bot pede só a permissão **`drive.file`**: ver e
    editar **apenas os arquivos que ele mesmo criar**. O resto do seu Drive fica invisível
    para ele.
-4. De volta ao site do bot, toque em **Criar planilha**. A planilha *Controle de gastos* é
-   criada no **seu** Drive, já com cabeçalho, listas suspensas e formatos.
+4. De volta ao site do bot, toque em **Criar planilha** (ou, no Telegram, envie
+   **`/criar_planilha`**). A planilha *Controle de gastos* é criada no **seu** Drive, já com
+   cabeçalho, listas suspensas e formatos.
 5. O bot avisa no Telegram que deu certo, com o link da planilha. A partir daí é só mandar os
    gastos por texto ou áudio.
 
+**Já tem uma planilha?** Envie **`/usar_planilha`** e escolha a planilha no Google Drive pelo
+Picker. Ela precisa ser o modelo anual (abas `Jan`…`Dez`) ou o modelo antigo (aba `Gastos`).
+
 ```
-/conectar → botão "Conectar com Google" → login e permissão (drive.file)
-   → tela "Criar sua planilha agora?" → [Criar planilha]
+/conectar_google → botão "Conectar com Google" → login e permissão (drive.file)
+   → tela "Criar sua planilha agora?" → [Criar planilha] (ou /criar_planilha no Telegram)
    → planilha criada no SEU Drive → mensagem no Telegram com o link
 ```
+
+Quem ainda não conectou a conta (ou não tem planilha) recebe uma mensagem explicando o que
+fazer **antes** de qualquer gasto ser processado. Digite `/` no Telegram para ver os comandos
+e o que cada um faz.
 
 **Como fica a segurança:**
 - A planilha é **sua** (você é o dono); o dono do bot não tem acesso a ela.
 - O bot guarda só o token de acesso do Google, **cifrado** no banco, e o ID da planilha.
 - O login é feito **uma vez**. O acesso continua até você removê-lo em
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions) ou enviar
-  `/desconectar`. Se o acesso cair, o bot pede `/conectar` de novo e reaproveita a mesma
-  planilha.
+  `/desconectar`. Se o acesso cair, o bot pede `/conectar_google` de novo e reaproveita
+  a mesma planilha.
 
 > **Situação:** o modo multiusuário está ligado em produção (T26). Só usuários em
 > `ALLOWED_USER_IDS` são atendidos; quem não está na lista recebe o próprio ID do Telegram
 > como resposta, para o dono autorizar.
 
 ## Conversa
+
+Enquanto você manda o gasto, o bot mostra a confirmação antes de gravar. Se algo estiver
+errado, responda por texto ou áudio (ex.: *"o valor era 300"*, *"foram 6x no cartão"*) e o
+bot envia a confirmação corrigida; diga *"sim"* ou toque em Confirmar para gravar.
 
 Além de registrar gastos, dá para conversar sobre eles: *"quanto gastei a mais que no mês
 passado?"*, *"qual minha média por semana em outubro?"*, *"quanto % foi mercado?"*, *"e só

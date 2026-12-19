@@ -85,6 +85,27 @@ class PendingStore:
             created_at=created_at,
         )
 
+    def latest_for_chat(self, chat_id: int) -> PendingExpense | None:
+        """Pendente mais recente do chat (ainda válido), ou `None`."""
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            row = conn.execute(
+                "SELECT id, chat_id, user_id, expense_json, created_at FROM pending "
+                "WHERE chat_id = ? ORDER BY created_at DESC LIMIT 1",
+                (chat_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        created_at = row[4]
+        if self.clock() - created_at > self.ttl_seconds:
+            return None
+        return PendingExpense(
+            id=row[0],
+            chat_id=row[1],
+            user_id=row[2],
+            expense=self.model.model_validate_json(row[3]),
+            created_at=created_at,
+        )
+
     def delete(self, pending_id: str) -> bool:
         with closing(sqlite3.connect(self.db_path)) as conn, conn:
             cursor = conn.execute("DELETE FROM pending WHERE id = ?", (pending_id,))

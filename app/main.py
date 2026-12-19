@@ -19,6 +19,8 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 
 from app.config import Settings, get_settings
 
+logger = logging.getLogger(__name__)
+
 if TYPE_CHECKING:
     from app.crypto import TokenCipher
     from app.google_credentials import CredentialProvider
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
+    from app.sheet_picker import SheetPickerService
     from app.sheet_schema import SheetSchema
     from app.telegram_api import TelegramClient
     from app.user_sheets import UserSheets
@@ -54,6 +57,7 @@ class _Multiusuario:
     credentials: CredentialProvider
     creator: SheetCreator
     user_sheets: UserSheets
+    picker: SheetPickerService
 
 
 def build_service(settings: Settings, multiusuario: _Multiusuario | None = None) -> UpdateHandler:
@@ -140,6 +144,7 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
 
 def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> UpdateHandler:
     """Monta o BotService com uma planilha por pessoa (T26), sem service account."""
+    from app.annual_sheet import AnnualSheetCloner
     from app.bot import BotService
     from app.connect import ConnectService
     from app.payment import Pagamento
@@ -164,6 +169,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     connect = ConnectService(
         partes.states, partes.users, partes.user_sheets, settings.public_base_url
     )
+    cloner = AnnualSheetCloner(partes.credentials, partes.users)
     memory, chat_agent = _build_chat_parts(settings)
     return BotService(
         telegram,
@@ -180,6 +186,10 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
         connect=connect,
         memory=memory,
         chat_agent=chat_agent,
+        users=partes.users,
+        creator=partes.creator,
+        picker=partes.picker,
+        cloner=cloner,
     )
 
 
@@ -226,6 +236,7 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
     from app.oauth_state import OAuthStateStore
     from app.setup_session import SetupSessionStore
     from app.sheet_creator import SheetCreator
+    from app.sheet_picker import SheetPickerService
     from app.sheet_schema import SheetSchema
     from app.user_sheets import UserSheets
     from app.users import UserRepository
@@ -243,6 +254,10 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         settings.oauth_redirect_uri,
     )
     credentials = CredentialProvider(users, oauth)
+    user_sheets = UserSheets(credentials, users, schema)
+    picker = SheetPickerService(
+        credentials, users, user_sheets, sessions, schema, settings.base_path
+    )
     return _Multiusuario(
         schema=schema,
         cipher=cipher,
@@ -252,7 +267,8 @@ def _build_multiusuario(settings: Settings) -> _Multiusuario:
         oauth=oauth,
         credentials=credentials,
         creator=SheetCreator(credentials, users, schema, settings.timezone),
-        user_sheets=UserSheets(credentials, users, schema),
+        user_sheets=user_sheets,
+        picker=picker,
     )
 
 
@@ -262,7 +278,10 @@ def _token_keys(valor: str) -> list[str]:
 
 
 def _build_login_deps(
-    partes: _Multiusuario, telegram: TelegramClient, base_path: str = ""
+    partes: _Multiusuario,
+    telegram: TelegramClient,
+    base_path: str = "",
+    settings: Settings | None = None,
 ) -> LoginDeps:
     """Dependências do router de login com as mesmas instâncias usadas pelo bot."""
     from app.web_login import LoginDeps
@@ -278,6 +297,10 @@ def _build_login_deps(
         creator=partes.creator,
         notify=notify,
         base_path=base_path,
+        picker=getattr(partes, "picker", None),
+        google_client_id=settings.google_oauth_client_id if settings else "",
+        google_api_key=settings.google_api_key if settings else "",
+        google_project_number=settings.google_project_number if settings else "",
     )
 
 
@@ -304,12 +327,13 @@ def create_app(
     login_telegram: TelegramClient | None = None
     if multiusuario is not None and login_deps is None:
         login_telegram = TelegramClient(settings.telegram_bot_token)
-        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path)
+        login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         handler = service if service is not None else build_service(settings, multiusuario)
         app.state.service = handler
+        await _registrar_comandos(handler, settings.multiusuario_ativo)
         try:
             yield
         finally:
@@ -360,6 +384,20 @@ def create_app(
         return {"ok": True}
 
     return app
+
+
+async def _registrar_comandos(handler: Any, multiusuario: bool) -> None:
+    """Registra o menu ``/`` do Telegram (T35); falha só gera aviso, não derruba o app."""
+    telegram = getattr(handler, "telegram", None)
+    setter = getattr(telegram, "set_my_commands", None)
+    if setter is None:
+        return
+    from app.onboarding import comandos_do_bot
+
+    try:
+        await setter(comandos_do_bot(multiusuario))
+    except Exception:  # noqa: BLE001 - o menu é acessório; o bot continua funcionando
+        logger.warning("Falha ao registrar os comandos no Telegram")
 
 
 async def _close_handler(handler: Any) -> None:

@@ -62,10 +62,18 @@ class OAuthStateStore:
             conn.execute(_CREATE_OAUTH_STATES)
 
     def create(self, t_id: int, code_verifier: str) -> str:
-        """Cria um state novo e devolve o valor opaco."""
+        """Cria um state novo e devolve o valor opaco.
+
+        O link novo substitui os anteriores: os states ainda abertos da mesma pessoa são
+        invalidados (marcados como usados) na mesma transação (T40).
+        """
         state = secrets.token_urlsafe(_STATE_BYTES)
         agora = self.clock()
         with closing(self._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE oauth_states SET used_at = ? WHERE t_id = ? AND used_at IS NULL",
+                (agora, t_id),
+            )
             conn.execute(
                 "INSERT INTO oauth_states "
                 "(state, t_id, code_verifier, created_at, expires_at, used_at) "

@@ -1,0 +1,67 @@
+name: Deploy
+
+# Sobe a versão no servidor sempre que o CI passa na `main` (merge de release),
+# ou à mão em Actions → Deploy → Run workflow.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+# Um deploy por vez; um novo espera o anterior terminar.
+concurrency:
+  group: deploy-producao
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment: producao
+    env:
+      COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+      DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+      PUBLIC_HEALTH_URL: ${{ vars.PUBLIC_HEALTH_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - name: Configurar SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Enviar a versão
+        run: |
+          short=$(git rev-parse --short "$COMMIT")
+          git archive --format=tar -o "release-$short.tar" "$COMMIT"
+          scp -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes \
+            "release-$short.tar" deploy/remote_deploy.sh "$DEPLOY_USER@$DEPLOY_HOST:/tmp/"
+          echo "SHORT=$short" >> "$GITHUB_ENV"
+
+      - name: Deploy no servidor (backup, rebuild, health check e rollback)
+        run: |
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" \
+            "bash /tmp/remote_deploy.sh '$SHORT' '/tmp/release-$SHORT.tar'"
+
+      - name: Health check público
+        run: |
+          for i in $(seq 1 20); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$PUBLIC_HEALTH_URL" || true)
+            [ "$code" = 200 ] && { echo "no ar: $PUBLIC_HEALTH_URL"; exit 0; }
+            sleep 3
+          done
+          echo "health público respondeu $code"; exit 1
+
+      - name: Limpar chave
+        if: always()
+        run: rm -f ~/.ssh/deploy_key

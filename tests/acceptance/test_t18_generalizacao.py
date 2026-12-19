@@ -20,7 +20,13 @@ def _arquivos_versionados() -> list[Path]:
     saida = subprocess.run(
         ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8", check=True
     ).stdout
-    ignorados = {Path(__file__).resolve(), (ROOT / "specs/tasks/T18-generalizacao.md").resolve()}
+    ignorados = {
+        Path(__file__).resolve(),
+        (ROOT / "specs/tasks/T18-generalizacao.md").resolve(),
+        # T36: "Viagem" é o rótulo genérico de uma categoria do modelo anual do usuário —
+        # não é referência ao destino de uma viagem específica.
+        (ROOT / "app/template_anual.py").resolve(),
+    }
     arquivos = []
     for linha in saida.splitlines():
         if linha.startswith(".agent/"):

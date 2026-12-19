@@ -200,6 +200,11 @@ SHEET_SCHEMA_PATH=config/planilha.yaml
 GOOGLE_SERVICE_ACCOUNT_FILE=secrets/google-service-account.json
 GOOGLE_SHEET_ID=...
 
+# Google Picker (conectar uma planilha existente). Habilite a "Google Picker API" no
+# projeto do Google Cloud e crie uma API key restrita ao domínio do bot.
+GOOGLE_API_KEY=...
+GOOGLE_PROJECT_NUMBER=...
+
 # App
 TIMEZONE=America/Sao_Paulo
 DEFAULT_CURRENCY=BRL
@@ -312,6 +317,38 @@ OAUTH_REDIRECT_URI=https://agents.viniciusvl.com/finance-flow/oauth/callback
 - Preencha também `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
   `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET` e `GOOGLE_SHEET_ID`
   (veja a [seção 6](#6-variáveis-de-ambiente)).
+- Para permitir `/usar_planilha` (escolher uma planilha existente), habilite a **Google
+  Picker API** no mesmo projeto do Google Cloud, crie uma **API key** e preencha
+  `GOOGLE_API_KEY` (e, se o Picker pedir, `GOOGLE_PROJECT_NUMBER` com o número do projeto).
+  Restrinja a API key ao domínio do bot.
+
+  Passo a passo:
+
+  1. Abra <https://console.cloud.google.com/> e selecione o **mesmo projeto** do cliente
+     OAuth (`GOOGLE_OAUTH_CLIENT_ID`).
+  2. Em **APIs e serviços → Biblioteca**, procure **Google Picker API** e clique em
+     **Ativar**.
+  3. Em **APIs e serviços → Credenciais → Criar credenciais → Chave de API**, copie a
+     chave gerada (`AIza…`).
+  4. Clique na chave para restringir:
+     - **Restrições de aplicativo → Sites**: adicione
+       `https://agents.viniciusvl.com/*` (e `http://localhost:*` se for testar local);
+     - **Restrições de API → Restringir chave**: marque **Google Picker API**.
+     A chave é pública (vai para o navegador), por isso a restrição por site/API é
+     importante — nunca use a chave sem restrição.
+  5. (Opcional) `GOOGLE_PROJECT_NUMBER`: em **Painel/Informações do projeto**, copie o
+     **Número do projeto** (só números) e use como `AppId` do Picker.
+  6. No `.env`:
+
+     ```dotenv
+     GOOGLE_API_KEY=AIza...
+     GOOGLE_PROJECT_NUMBER=123456789
+     ```
+
+  7. Aplique: `docker compose up -d` (recria o container com as novas variáveis).
+  8. Teste no Telegram: `/usar_planilha` → abra o link → **Escolher planilha no Google
+     Drive**. Se a janela não abrir, confira no console do navegador se a API key está
+     restrita ao domínio certo e se a Picker API está ativa.
 
 ### 9.3 Gerar as chaves de criptografia
 
@@ -461,3 +498,33 @@ O `down` remove containers e a rede do projeto `finance-flow` (os dados em
 `deleteWebhook` do Telegram
 (`curl "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/deleteWebhook"`) para o
 bot parar de receber updates.
+
+## Deploy automático (CI/CD)
+
+Não é preciso entrar no servidor: **todo merge na `main` sobe sozinho**.
+
+1. O merge na `main` dispara o **CI** (lint, testes, evals).
+2. Se o CI passar, o workflow **Deploy** (`.github/workflows/deploy.yml`):
+   - empacota o commit (`git archive`) e copia para o servidor por SSH;
+   - roda `deploy/remote_deploy.sh`, que faz **backup** do código atual
+     (`/opt/finance-flow-backup-anterior.tgz`), extrai a versão nova **sem tocar** em `.env`,
+     `data/` e `secrets/`, refaz o container e espera o `/health`;
+   - se o health falhar, faz **rollback** para a versão anterior e o workflow fica vermelho;
+   - por fim, confere o health público.
+3. A versão no ar fica registrada em `/opt/finance-flow/.deployed` (`commit:<sha>`).
+
+Deploy manual de qualquer branch: **Actions → Deploy → Run workflow** (ou
+`gh workflow run Deploy --ref <branch>`).
+
+Configuração (ambiente `producao` do GitHub):
+
+| Nome | Tipo | Conteúdo |
+|---|---|---|
+| `DEPLOY_SSH_KEY` | secret | chave privada **só de deploy** (ed25519), autorizada em `~ec2-user/.ssh/authorized_keys` com o comentário `github-actions-deploy-finance-flow` |
+| `DEPLOY_KNOWN_HOSTS` | secret | `ssh-keyscan agents.viniciusvl.com` (o SSH confere a identidade do servidor) |
+| `DEPLOY_HOST` / `DEPLOY_USER` | variável | `agents.viniciusvl.com` / `ec2-user` |
+| `PUBLIC_HEALTH_URL` | variável | `https://agents.viniciusvl.com/finance-flow/health` |
+
+Para revogar o acesso do GitHub, apague essa linha do `authorized_keys`. Variáveis novas do
+`.env` continuam sendo adicionadas à mão no servidor (o deploy nunca sobrescreve o `.env`).
+
