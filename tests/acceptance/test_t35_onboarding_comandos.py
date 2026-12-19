@@ -338,8 +338,8 @@ async def test_comando_desconhecido_com_conta_mostra_ajuda():
 
 
 def test_mensagens_citam_os_comandos_novos():
-    assert "/google" in M.MSG_ONBOARDING and "/criar_planilha" in M.MSG_ONBOARDING
-    for cmd in ("/google", "/criar_planilha", "/planilha", "/desconectar", "/novo"):
+    assert "/conectar_google" in M.MSG_ONBOARDING and "/criar_planilha" in M.MSG_ONBOARDING
+    for cmd in ("/conectar_google", "/criar_planilha", "/planilha", "/desconectar", "/novo"):
         assert cmd in M.MSG_HELP
 
 
@@ -349,7 +349,7 @@ def test_comandos_do_menu_sao_validos():
         {"command": c.command, "description": c.description} for c in COMANDOS_MULTIUSUARIO
     ]
     nomes = {c["command"] for c in comandos}
-    assert {"google", "criar_planilha", "planilha", "desconectar", "novo", "help"} <= nomes
+    assert {"conectar_google", "criar_planilha", "planilha", "desconectar", "novo", "help"} <= nomes
     for comando in comandos:
         assert re.fullmatch(r"[a-z0-9_]{1,32}", comando["command"])
         assert 3 <= len(comando["description"]) <= 256
