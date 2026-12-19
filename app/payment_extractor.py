@@ -22,11 +22,22 @@ from app.extractor import (
     ExpenseExtractor,
     ExtractionError,
 )
-from app.messages import MSG_PERGUNTA_PARCELAS, MSG_PERGUNTA_VALOR, MSG_VALOR_NAO_INSERIDO
+from app.messages import (
+    MSG_NAO_E_ENTRADA,
+    MSG_NAO_E_INVESTIMENTO,
+    MSG_PERGUNTA_PARCELAS,
+    MSG_PERGUNTA_VALOR,
+    MSG_PERGUNTA_VALOR_ENTRADA,
+    MSG_PERGUNTA_VALOR_INVESTIMENTO,
+    MSG_VALOR_NAO_INSERIDO,
+)
+from app.movimentos import Entrada, Investimento
 from app.numeros_br import valor_do_modelo
 from app.payment import MetodoPagamento, Pagamento, normalizar_metodo
 from app.prompts import (
     CORRECTION_SYSTEM_PROMPT,
+    ENTRADA_EXTRACTION_SYSTEM_PROMPT,
+    INVESTIMENTO_EXTRACTION_SYSTEM_PROMPT,
     PAYMENT_EXTRACTION_SYSTEM_PROMPT,
     VALOR_FORA_DO_PADRAO_PROMPT,
 )
@@ -45,7 +56,17 @@ __all__ = [
     "ExtractionError",
     "PaymentExtractor",
     "ResultadoExtracao",
+    "ResultadoMovimento",
 ]
+
+
+@dataclass
+class ResultadoMovimento:
+    """Resultado da extração de uma entrada ou de um investimento (T42)."""
+
+    registro: Entrada | Investimento | None = None
+    pergunta: str | None = None  # valor faltando: o bot pergunta ao usuário
+    erro: str | None = None  # não é desse tipo, resposta inválida ou valor fora do padrão
 
 
 @dataclass
@@ -170,6 +191,71 @@ class PaymentExtractor:
             self._completar_com_atual(data, atual), atual.texto_original or texto, local
         )
 
+    async def extrair_entrada(self, texto: str, recebido_em: datetime) -> ResultadoMovimento:
+        """Extrai uma entrada de dinheiro (T42); a data padrão é a da mensagem."""
+        if not texto or not texto.strip():
+            return ResultadoMovimento(erro=MSG_NAO_E_ENTRADA)
+        local = recebido_em.astimezone(ZoneInfo(self.timezone))
+        system = ENTRADA_EXTRACTION_SYSTEM_PROMPT.format(
+            agora=local.strftime("%H:%M"), hoje=local.date().isoformat()
+        )
+        data, erro = await self._consultar(
+            [{"role": "system", "content": system}, {"role": "user", "content": texto}],
+            flag="is_entrada",
+            campo="valor",
+        )
+        if data is None:
+            return ResultadoMovimento(erro=erro)
+        if not data.get("is_entrada"):
+            return ResultadoMovimento(erro=data.get("motivo") or MSG_NAO_E_ENTRADA)
+        if data.get("valor") is None:
+            return ResultadoMovimento(pergunta=MSG_PERGUNTA_VALOR_ENTRADA)
+        try:
+            entrada = Entrada(
+                valor=data["valor"],
+                descricao=self._resolve_descricao(data.get("descricao"), texto)[:60],
+                data=self._parse_data(data.get("data")) or local.date(),
+                texto_original=texto,
+            )
+        except ValidationError:
+            return ResultadoMovimento(erro=MSG_INVALID_RESPONSE)
+        return ResultadoMovimento(registro=entrada)
+
+    async def extrair_investimento(
+        self, texto: str, recebido_em: datetime, locais: list[str]
+    ) -> ResultadoMovimento:
+        """Extrai um valor guardado/investido (T42).
+
+        `locais` são os locais já usados no mês (o modelo escolhe um deles ou sugere um
+        novo); quem decide se é o mesmo local é o código (`escolher_local`), não a IA.
+        """
+        if not texto or not texto.strip():
+            return ResultadoMovimento(erro=MSG_NAO_E_INVESTIMENTO)
+        local = recebido_em.astimezone(ZoneInfo(self.timezone))
+        lista = "\n".join(f"- {json.dumps(nome, ensure_ascii=False)}" for nome in locais)
+        system = INVESTIMENTO_EXTRACTION_SYSTEM_PROMPT.format(locais=lista or "(nenhum ainda)")
+        data, erro = await self._consultar(
+            [{"role": "system", "content": system}, {"role": "user", "content": texto}],
+            flag="is_investimento",
+            campo="valor",
+        )
+        if data is None:
+            return ResultadoMovimento(erro=erro)
+        if not data.get("is_investimento"):
+            return ResultadoMovimento(erro=data.get("motivo") or MSG_NAO_E_INVESTIMENTO)
+        if data.get("valor") is None:
+            return ResultadoMovimento(pergunta=MSG_PERGUNTA_VALOR_INVESTIMENTO)
+        nome = data.get("local")
+        if not isinstance(nome, str) or not nome.strip():
+            nome = "Investimentos"
+        try:
+            investimento = Investimento(
+                valor=data["valor"], local=nome, data=local.date(), texto_original=texto
+            )
+        except ValidationError:
+            return ResultadoMovimento(erro=MSG_INVALID_RESPONSE)
+        return ResultadoMovimento(registro=investimento)
+
     def _resultado(self, data: dict[str, Any], texto: str, local: datetime) -> ResultadoExtracao:
         """Valida o JSON do LLM e monta o `Pagamento` (mesmas regras da extração)."""
         # Passo 7: valor ausente → o bot pergunta ao usuário.
@@ -202,13 +288,17 @@ class PaymentExtractor:
         return ResultadoExtracao(pagamento=pagamento)
 
     async def _consultar(
-        self, messages: list[dict[str, str]]
+        self,
+        messages: list[dict[str, str]],
+        flag: str = "is_pagamento",
+        campo: str = "valor_compra",
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Pede o JSON ao modelo e valida o valor sem IA, com uma segunda chance.
 
-        Se o `valor_compra` vier fora do padrão brasileiro, devolve ao modelo a resposta dele
-        com o erro e pede de novo (até `TENTATIVAS_VALOR` vezes no total). Se ainda vier
-        errado, devolve `(None, MSG_VALOR_NAO_INSERIDO)`: o gasto não é gravado.
+        `flag` é a chave booleana do tipo ("is_pagamento", "is_entrada", "is_investimento") e
+        `campo`, a do valor. Se o valor vier fora do padrão brasileiro, devolve ao modelo a
+        resposta dele com o erro e pede de novo (até `TENTATIVAS_VALOR` vezes no total). Se
+        ainda vier errado, devolve `(None, MSG_VALOR_NAO_INSERIDO)`: nada é gravado.
         Retorno: `(dados, None)` com o valor já em `Decimal`, ou `(None, mensagem de erro)`.
         """
         for tentativa in range(1, TENTATIVAS_VALOR + 1):
@@ -217,10 +307,10 @@ class PaymentExtractor:
             data = self._parse_content(content)
             if data is None:
                 return None, MSG_INVALID_RESPONSE
-            if not data.get("is_pagamento"):
+            if not data.get(flag):
                 return data, None
-            bruto = data.get("valor_compra")
-            if self._validar_valor(data):
+            bruto = data.get(campo)
+            if self._validar_valor(data, campo):
                 return data, None
             logger.warning(
                 "Valor fora do padrão brasileiro (tentativa %d de %d)", tentativa, TENTATIVAS_VALOR
@@ -231,20 +321,20 @@ class PaymentExtractor:
                 {
                     "role": "user",
                     "content": VALOR_FORA_DO_PADRAO_PROMPT.format(
-                        valor=json.dumps(bruto, ensure_ascii=False, default=str)
+                        campo=campo, valor=json.dumps(bruto, ensure_ascii=False, default=str)
                     ),
                 },
             ]
         return None, MSG_VALOR_NAO_INSERIDO
 
     @staticmethod
-    def _validar_valor(data: dict[str, Any]) -> bool:
-        """Troca o `valor_compra` do modelo pelo `Decimal` lido no padrão brasileiro.
+    def _validar_valor(data: dict[str, Any], campo: str = "valor_compra") -> bool:
+        """Troca o valor (`campo`) do modelo pelo `Decimal` lido no padrão brasileiro.
 
         Validação sem IA (Babel): `False` se o modelo fugiu do padrão ("1.5", 1500).
         """
         try:
-            data["valor_compra"] = valor_do_modelo(data.get("valor_compra"))
+            data[campo] = valor_do_modelo(data.get(campo))
         except ValueError:
             return False
         return True
