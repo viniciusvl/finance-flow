@@ -85,7 +85,7 @@ MSG_PLANILHA_FALHA_CRIAR = "⚠️ Não consegui criar a planilha agora. Tente d
 # --- Comandos do modo multiusuário (T26) ---
 MSG_CONECTAR = (
     "🔑 <b>Vamos conectar a sua conta Google.</b>\n\n"
-    "Abra o link abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá:\n{url}\n\n"
+    "Toque no botão abaixo e autorize o acesso. Eu crio a sua planilha de gastos lá.\n\nSe preferir, abra o link: {url}\n\n"
     "⏳ O link vale por 10 minutos e só o mais recente funciona: se pedir outro, use o novo."
 )
 MSG_DESCONECTADO = (
@@ -139,11 +139,11 @@ MSG_PLANILHA_FORMATO = (
 # --- Conectar uma planilha existente (T37) ---
 MSG_ESCOLHER_PLANILHA = (
     "📄 <b>Vamos usar uma planilha que você já tem.</b>\n\n"
-    "Abra o link abaixo e escolha a planilha no seu Google Drive:\n{url}"
+    "Toque no botão abaixo e escolha a planilha no seu Google Drive.\n\nSe preferir, abra o link: {url}"
 )
 MSG_TROCAR_PLANILHA = (
     "🔄 <b>Vamos trocar a sua planilha.</b>\n\n"
-    "Abra o link abaixo e escolha a nova planilha (outro arquivo ou a do ano novo):\n{url}"
+    "Toque no botão abaixo e escolha a nova planilha (outro arquivo ou a do ano novo).\n\nSe preferir, abra o link: {url}"
 )
 MSG_PLANILHA_CONECTADA = (
     "✅ <b>Planilha conectada!</b>\n{url}\n\n"
@@ -200,3 +200,8 @@ MSG_ERRO_INESPERADO = (
     "⚠️ Algo deu errado do meu lado e não consegui concluir o que você pediu. "
     "Já registrei o erro. Tente de novo em instantes."
 )
+
+# --- Botões de link (abrem o endereço ao tocar) ---
+BOTAO_CONECTAR = "🔑 Conectar conta Google"
+BOTAO_ESCOLHER = "📂 Escolher planilha"
+BOTAO_PLANILHA = "📄 Abrir planilha"

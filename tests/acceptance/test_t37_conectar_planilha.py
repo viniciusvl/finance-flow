@@ -116,7 +116,7 @@ def picker(spreadsheet=None, exc=None, sessions=None, users=None):
                 ],
             }
         ),
-        base_path="/finance-flow",
+        base_url="https://agents.exemplo.com/finance-flow/",
         client_factory=client,
     )
 
@@ -172,7 +172,7 @@ async def test_selecionar_sem_acesso_vira_sheet_invalida():
 def test_link_cria_sessao():
     sessions = FakeSessions()
     svc = picker(sessions=sessions)
-    assert svc.link(1) == "/finance-flow/planilha/escolher?s=tok-1"
+    assert svc.link(1) == "https://agents.exemplo.com/finance-flow/planilha/escolher?s=tok-1"
     assert sessions.created == [1]
 
 

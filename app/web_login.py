@@ -24,6 +24,7 @@ from app.google_oauth import (
     code_challenge,
 )
 from app.messages import (
+    BOTAO_PLANILHA,
     MSG_CONEXAO_CANCELADA,
     MSG_CONTA_RECONECTADA,
     MSG_CRIANDO_PLANILHA,
@@ -35,6 +36,7 @@ from app.oauth_state import OAuthStateStore
 from app.setup_session import SetupSessionStore
 from app.sheet_creator import sheet_url
 from app.sheet_picker import SheetInvalida, extrair_sheet_id
+from app.telegram_api import link_keyboard
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -82,6 +84,8 @@ class LoginDeps:
     google_client_id: str = ""
     google_api_key: str = ""
     google_project_number: str = ""
+    # Aviso com botão de link (texto, teclado). Sem ele, o aviso vai só com o texto.
+    notify_botao: Callable[[int, str, dict | None], Awaitable[None]] | None = None
 
 
 def _page(titulo: str, corpo: str, status_code: int) -> HTMLResponse:
@@ -211,10 +215,13 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
     """Monta o router com as rotas de login e criação da planilha."""
     router = APIRouter()
 
-    async def _avisar(t_id: int, texto: str) -> None:
-        """Avisa no Telegram; falha no envio não pode derrubar a página."""
+    async def _avisar(t_id: int, texto: str, link: str | None = None) -> None:
+        """Avisa no Telegram (com botão para `link`); falha no envio não derruba a página."""
         try:
-            await deps.notify(t_id, texto)
+            if link is not None and deps.notify_botao is not None:
+                await deps.notify_botao(t_id, texto, link_keyboard(BOTAO_PLANILHA, link))
+            else:
+                await deps.notify(t_id, texto)
         except Exception:
             # Sem o texto da mensagem nem a URL do Telegram no log.
             logger.warning("Falha ao avisar no Telegram")
@@ -365,7 +372,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 400,
             )
         identificador = extrair_sheet_id(sheet_id) or ""
-        await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=sheet_url(identificador)))
+        link = sheet_url(identificador)
+        await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=link), link)
         return _page(
             "Planilha conectada",
             "<p>Sua planilha foi conectada.</p>"
@@ -405,7 +413,7 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
             )
 
         url = sheet_url(sheet_id)
-        await _avisar(info.t_id, MSG_PLANILHA_CRIADA.format(url=url))
+        await _avisar(info.t_id, MSG_PLANILHA_CRIADA.format(url=url), url)
         return _page(
             "Pronto!",
             "<p>Sua planilha foi criada no seu Google Drive.</p>"

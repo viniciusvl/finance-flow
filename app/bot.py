@@ -20,6 +20,9 @@ from app.extractor import ExtractionError
 from app.google_credentials import ReconnectRequired
 from app.memory import Context
 from app.messages import (
+    BOTAO_CONECTAR,
+    BOTAO_ESCOLHER,
+    BOTAO_PLANILHA,
     MSG_CALLBACK_CANCELLED,
     MSG_CALLBACK_CRIANDO,
     MSG_CALLBACK_SAVED,
@@ -69,7 +72,7 @@ from app.queries import ReadError, format_valor
 from app.router import Intencao, RouterError
 from app.sheet_creator import sheet_url
 from app.sheets import SheetsError
-from app.telegram_api import confirmation_keyboard, proximo_ano_keyboard
+from app.telegram_api import confirmation_keyboard, link_keyboard, proximo_ano_keyboard
 from app.template_anual import ParcelasOutroAno, dividir_parcelas
 from app.user_sheets import LayoutNaoSuportado, SheetMissing, SheetNotCreated
 
@@ -471,7 +474,7 @@ class BotService:
         comando = _APELIDOS.get(comando, comando)
         if comando == "/conectar_google":
             url = await self.connect.link(user_id)
-            await self.telegram.send_message(chat_id, MSG_CONECTAR.format(url=url))
+            await self._enviar_link(chat_id, MSG_CONECTAR.format(url=url), url, BOTAO_CONECTAR)
         elif comando == "/criar_planilha":
             await self._criar_planilha(chat_id, user_id)
         elif comando == "/usar_planilha":
@@ -496,8 +499,10 @@ class BotService:
             await self.telegram.send_message(chat_id, aviso)
             return
         link = self.connect.sheet_link(user_id)
-        texto = MSG_SUA_PLANILHA.format(url=link) if link else MSG_PRECISA_CONECTAR
-        await self.telegram.send_message(chat_id, texto)
+        if link is None:
+            await self.telegram.send_message(chat_id, MSG_PRECISA_CONECTAR)
+            return
+        await self._enviar_link(chat_id, MSG_SUA_PLANILHA.format(url=link), link, BOTAO_PLANILHA)
 
     async def _criar_planilha(self, chat_id: int, user_id: int) -> None:
         """`/criar_planilha`: cria a planilha (ou a do ano seguinte, no modelo anual)."""
@@ -524,7 +529,7 @@ class BotService:
             return
         link = sheet_url(sheet_id)
         texto = MSG_PLANILHA_CRIADA if criada else MSG_SUA_PLANILHA
-        await self.telegram.send_message(chat_id, texto.format(url=link))
+        await self._enviar_link(chat_id, texto.format(url=link), link, BOTAO_PLANILHA)
 
     async def _criar_planilha_do_ano(self, chat_id: int, user_id: int) -> bool:
         """No modelo anual, `/criar_planilha` cria a cópia do ano seguinte (T39)."""
@@ -546,9 +551,8 @@ class BotService:
             await self.telegram.send_message(chat_id, MSG_PLANILHA_ANO_FALHA.format(ano=ano + 1))
             return True
         texto = MSG_CRIAR_PLANILHA_ANO if url else MSG_PLANILHA_ANO_JA_EXISTE
-        await self.telegram.send_message(
-            chat_id, texto.format(ano=ano + 1, url=url or sheet_url(sheet_id))
-        )
+        link = url or sheet_url(sheet_id)
+        await self._enviar_link(chat_id, texto.format(ano=ano + 1, url=link), link, BOTAO_PLANILHA)
         return True
 
     async def _usar_planilha(self, chat_id: int, user_id: int, trocar: bool = False) -> None:
@@ -563,7 +567,11 @@ class BotService:
                 return
         url = self.picker.link(user_id)
         mensagem = MSG_TROCAR_PLANILHA if trocar else MSG_ESCOLHER_PLANILHA
-        await self.telegram.send_message(chat_id, mensagem.format(url=url))
+        await self._enviar_link(chat_id, mensagem.format(url=url), url, BOTAO_ESCOLHER)
+
+    async def _enviar_link(self, chat_id: int, texto: str, url: str, rotulo: str) -> None:
+        """Manda a mensagem com um botão que abre o link (o link segue no texto também)."""
+        await self.telegram.send_message(chat_id, texto, reply_markup=link_keyboard(rotulo, url))
 
     async def _resolve_text(self, chat_id: int, message: dict[str, Any]) -> str | None:
         """Devolve o texto da mensagem, transcrevendo voz/áudio quando necessário."""
