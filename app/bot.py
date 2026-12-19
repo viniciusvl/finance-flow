@@ -418,9 +418,9 @@ class BotService:
         if resultado is None:
             return
         if resultado.pagamento is None:
-            await self._responder(
-                chat_id, resultado.pergunta or resultado.erro or MSG_CORRECAO_NAO_ENTENDI
-            )
+            # O `erro` pode ser o motivo escrito pelo LLM: escapa para o HTML do Telegram.
+            erro = html.escape(str(resultado.erro), quote=False) if resultado.erro else None
+            await self._responder(chat_id, resultado.pergunta or erro or MSG_CORRECAO_NAO_ENTENDI)
             return
         self.store.delete(pendente.id)
         novo_id = self.store.save(chat_id, user_id, resultado.pagamento)
@@ -689,7 +689,10 @@ class BotService:
             await self._responder(chat_id, MSG_EXTRACTION_FAILED)
             return
         if resultado.erro:
-            await self._responder(chat_id, MSG_NOT_EXPENSE.format(reason=resultado.erro))
+            await self._responder(
+                chat_id,
+                MSG_NOT_EXPENSE.format(reason=html.escape(str(resultado.erro), quote=False)),
+            )
             return
         if resultado.pergunta:
             await self._responder(chat_id, resultado.pergunta)
