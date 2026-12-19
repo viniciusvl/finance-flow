@@ -71,6 +71,12 @@ class FakeStore:
         itens = [p for p in self.items.values() if p.chat_id == chat_id]
         return max(itens, key=lambda p: p.created_at) if itens else None
 
+    def recent_for_chat(self, chat_id, max_age_seconds):
+        pendente = self.latest_for_chat(chat_id)
+        if pendente is None or self.clock() - pendente.created_at > max_age_seconds:
+            return None
+        return pendente
+
     def purge_expired(self):
         self.purgas += 1
         return 0

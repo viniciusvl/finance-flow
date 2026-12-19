@@ -120,6 +120,11 @@ _CONFIRMAR = frozenset(
 # Por quanto tempo um id confirmado é lembrado (evita "expirou" no toque duplo).
 CONFIRMADOS_TTL = timedelta(minutes=10)
 
+# Janela da correção por texto (T38): só um pendente criado há até 10 minutos recebe a
+# próxima mensagem como correção. Depois disso, a mensagem segue o fluxo normal (gasto novo,
+# consulta...) e o pendente antigo continua valendo pelos botões até expirar.
+JANELA_CORRECAO = timedelta(minutes=10)
+
 METODO_LABEL: dict[MetodoPagamento, str] = {
     MetodoPagamento.DINHEIRO: "dinheiro",
     MetodoPagamento.DEBITO: "débito",
@@ -347,14 +352,32 @@ class BotService:
         if self.sheets is None and _is_command(text):
             await self.telegram.send_message(chat_id, MSG_HELP)
             return
+        rota = None
         if not _is_command(text):
-            pendente = self._pendente_do_chat(chat_id, user_id)
+            pendente = self._pendente_do_chat(chat_id, user_id, recente=True)
             if pendente is not None:
-                await self._tratar_correcao(
-                    chat_id, user_id, text, pendente, self._recebido_em(message), message
-                )
-                return
-        await self._process_text(chat_id, user_id, text, self._recebido_em(message))
+                rota = await self._rota_com_pendente(text)
+                if rota is None or rota.intencao is not Intencao.LEITURA:
+                    await self._tratar_correcao(
+                        chat_id, user_id, text, pendente, self._recebido_em(message), message
+                    )
+                    return
+        await self._process_text(chat_id, user_id, text, self._recebido_em(message), rota)
+
+    async def _rota_com_pendente(self, text: str) -> Any:
+        """Rota da mensagem enquanto há um pendente recente; `None` = tratar como correção.
+
+        "sim"/"cancela" nem passam pelo roteador. Uma pergunta (leitura) segue o fluxo normal
+        sem mexer no pendente; o resto (inclusive falha do roteador) é correção (T38).
+        """
+        chave = _normalize_key(text)
+        if chave in _CANCELAR or chave in _CONFIRMAR:
+            return None
+        try:
+            return await self.router.route(text)
+        except RouterError:
+            logger.warning("Falha ao rotear a mensagem com gasto pendente; tratando como correção")
+            return None
 
     async def _aviso_onboarding(self, user_id: int) -> str | None:
         """Mensagem de onboarding (T35), ou `None` quando a pessoa já pode usar o bot.
@@ -382,11 +405,22 @@ class BotService:
             self.store.delete(pendente.id)
         await self.telegram.send_message(chat_id, MSG_NOVA_CONVERSA)
 
-    def _pendente_do_chat(self, chat_id: int, user_id: int | None) -> Any:
-        """Pendente mais recente do chat (do mesmo usuário, quando informado)."""
+    def _pendente_do_chat(self, chat_id: int, user_id: int | None, recente: bool = False) -> Any:
+        """Pendente mais recente do chat (do mesmo usuário, quando informado).
+
+        Com `recente=True`, só vale o pendente criado dentro de `JANELA_CORRECAO` (stores sem
+        `recent_for_chat` caem no `latest_for_chat`).
+        """
         if self.store is None:
             return None
         buscar = getattr(self.store, "latest_for_chat", None)
+        buscar_recente = getattr(self.store, "recent_for_chat", None) if recente else None
+        if buscar_recente is not None:
+            janela = JANELA_CORRECAO.total_seconds()
+
+            def buscar(chat: int) -> Any:
+                return buscar_recente(chat, janela)
+
         if buscar is None:
             return None
         try:
@@ -613,17 +647,21 @@ class BotService:
         return datetime.fromtimestamp(timestamp, tz=UTC)
 
     async def _process_text(
-        self, chat_id: int, user_id: int, text: str, recebido_em: datetime
+        self, chat_id: int, user_id: int, text: str, recebido_em: datetime, rota: Any = None
     ) -> None:
-        """Roteia o texto entre escrita, conversa/leitura e outro (com memória, se houver)."""
+        """Roteia o texto entre escrita, conversa/leitura e outro (com memória, se houver).
+
+        `rota` já calculada (mensagem com pendente) evita chamar o roteador de novo.
+        """
         ctx = self._contexto(chat_id)
         await self._lembrar(chat_id, "user", text)
-        try:
-            rota = await self.router.route(text)
-        except RouterError:
-            logger.exception("Falha ao rotear a mensagem")
-            await self._responder(chat_id, MSG_ROUTER_FAILED)
-            return
+        if rota is None:
+            try:
+                rota = await self.router.route(text)
+            except RouterError:
+                logger.exception("Falha ao rotear a mensagem")
+                await self._responder(chat_id, MSG_ROUTER_FAILED)
+                return
         logger.info(
             "Mensagem roteada: intencao=%s origem=%s confianca=%.3f",
             rota.intencao,
