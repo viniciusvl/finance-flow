@@ -278,9 +278,9 @@ def format_resumo(resumo: ResumoMes) -> str:
         saidas=_brl(resumo.saidas),
         investido=_brl(resumo.investido),
         saldo=_brl(resumo.saldo),
-        ano=resumo.ano if resumo.ano is not None else "",
+        quando=f"em {resumo.ano}" if resumo.ano is not None else "no ano",
         total_ano=_brl(resumo.total_investido_ano),
-    ).replace("Total investido em :", "Total investido no ano:")
+    )
 
 
 def mensagem_recusa(exc: Exception) -> str:
@@ -289,7 +289,8 @@ def mensagem_recusa(exc: Exception) -> str:
         mes = MESES.get(exc.mes, str(exc.mes))
         if exc.area == "investimentos":
             locais = ", ".join(html.escape(nome, quote=False) for nome in exc.locais)
-            return MSG_INVESTIMENTOS_CHEIO.format(mes=mes, locais=locais, local="o local novo")
+            local = html.escape(exc.local or "o local novo", quote=False)
+            return MSG_INVESTIMENTOS_CHEIO.format(mes=mes, locais=locais, local=local)
         return MSG_ENTRADAS_CHEIO.format(mes=mes)
     if isinstance(exc, DataOutroAno):
         return MSG_REGISTRO_OUTRO_ANO.format(ano=exc.ano, ano_atual=exc.ano_atual)

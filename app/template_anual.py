@@ -213,10 +213,13 @@ class RegistroRecusado(Exception):
 class AreaCheia(RegistroRecusado):
     """Não sobrou linha livre na área de entradas ou de investimentos do mês."""
 
-    def __init__(self, area: str, mes: int, locais: list[str] | None = None) -> None:
+    def __init__(
+        self, area: str, mes: int, locais: list[str] | None = None, local: str = ""
+    ) -> None:
         self.area = area  # "entradas" | "investimentos"
         self.mes = mes
         self.locais = list(locais or [])
+        self.local = local  # local novo que não coube (investimentos)
         super().__init__(f"área de {area} cheia em {ABAS.get(mes, mes)}")
 
 
@@ -631,7 +634,9 @@ class TemplateAnualWriter:
                 )
             else:
                 if area.linha_livre is None:
-                    raise AreaCheia("investimentos", investimento.data.month, area.nomes())
+                    raise AreaCheia(
+                        "investimentos", investimento.data.month, area.nomes(), investimento.local
+                    )
                 linha = area.linha_livre
                 self._escrever(
                     worksheet,

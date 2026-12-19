@@ -250,7 +250,7 @@ MSG_RESUMO_MES = (
     "• Saídas: {saidas}\n"
     "• Investido: {investido}\n"
     "• Saldo atual: {saldo}\n"
-    "📈 Total investido em {ano}: {total_ano}"
+    "📈 Total investido {quando}: {total_ano}"
 )
 MSG_PRECISA_MODELO = (
     "📄 Para registrar entradas e valores guardados/investidos, preciso da planilha do modelo "

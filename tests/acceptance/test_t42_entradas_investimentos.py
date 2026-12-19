@@ -551,6 +551,7 @@ async def test_area_que_encheu_depois_da_previa_avisa_e_nao_grava(tmp_path):
     await t.bot.handle_update(toque(f"confirm:{id_do_pendente(t.telegram.sent[-1])}"))
     texto = t.telegram.edits[-1]["text"]
     assert "Tesouro" in texto and "não gravei nada" in texto
+    assert "<b>Cripto</b>" in texto
     assert planilha.escritas() == []
 
 
