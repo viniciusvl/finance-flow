@@ -371,6 +371,26 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 "Escolher outra planilha</a></p>",
                 400,
             )
+        except ReconnectRequired:
+            logger.warning("Sem acesso ao Google ao conectar a planilha escolhida")
+            return _page(
+                "Precisa conectar de novo",
+                "<p>O Google não autorizou mais o acesso.</p>"
+                "<p>Envie <code>/conectar_google</code> no Telegram para conectar a conta "
+                "de novo e depois escolha a planilha outra vez.</p>",
+                400,
+            )
+        except OAuthError:
+            # Falha temporária ao renovar o token: nova sessão para tentar de novo.
+            logger.warning("Google indisponível ao conectar a planilha escolhida")
+            novo = deps.sessions.create(info.t_id)
+            return _page(
+                "Tente de novo",
+                "<p>O Google está indisponível agora e não consegui conectar a planilha.</p>"
+                f'<p><a href="{deps.base_path}/planilha/escolher?s={novo}">'
+                "Tentar de novo</a></p>",
+                503,
+            )
         identificador = extrair_sheet_id(sheet_id) or ""
         link = sheet_url(identificador)
         await _avisar(info.t_id, MSG_PLANILHA_CONECTADA.format(url=link), link)
