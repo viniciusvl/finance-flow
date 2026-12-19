@@ -708,8 +708,13 @@ class TemplateAnualWriter:
         return [list(linha) for linha in valores]
 
     def _proxima_linha_livre(self, worksheet: Any) -> int | None:
-        """Primeira linha sem categoria e sem descrição na tabela de variáveis."""
-        for indice, linha in enumerate(self._linhas(worksheet)):
+        """Primeira linha sem categoria e sem descrição na tabela de variáveis.
+
+        A API omite as linhas vazias do fim do intervalo: as que não vieram contam como livres.
+        """
+        linhas = self._linhas(worksheet)
+        for indice in range(ULTIMA_LINHA - PRIMEIRA_LINHA + 1):
+            linha = linhas[indice] if indice < len(linhas) else []
             categoria = _texto(_celula(linha, 0))
             descricao = _texto(_celula(linha, 1))
             if not categoria and not descricao:
