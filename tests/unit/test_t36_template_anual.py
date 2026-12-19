@@ -167,7 +167,8 @@ def test_writer_nao_duplica_no_duplo_clique():
     p = pagamento(valor_compra=Decimal("100"), descricao="mercado", categoria="mercado")
 
     assert writer.append_pagamento(p, "Vini", datetime(2026, 1, 15), "id-1") is True
-    assert writer.append_pagamento(p, "Vini", datetime(2026, 1, 15), "id-2") is False
+    # Duplo clique = o mesmo pendente; outro pendente igual é outro gasto (auditoria #3).
+    assert writer.append_pagamento(p, "Vini", datetime(2026, 1, 15), "id-1") is False
     preenchidas = [linha for linha in planilha.abas["Jan"].grid if linha[1] == "mercado"]
     assert len(preenchidas) == 1
 

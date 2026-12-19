@@ -92,6 +92,9 @@ class UserSheets:
         self._cache: dict[int, _Entry] = {}
         # Um lock por usuário evita abrir o cliente duas vezes em paralelo.
         self._locks: dict[int, asyncio.Lock] = {}
+        # Ids já gravados por planilha (modelo anual): sobrevivem à troca do writer quando o
+        # token é renovado, para a retentativa de um pendente não duplicar linhas.
+        self._gravados_anual: dict[str, dict] = {}
 
     async def writer(self, t_id: int) -> PagamentoSheetWriter:
         """Writer da planilha do usuário (idempotente por `id_gasto`)."""
@@ -206,7 +209,9 @@ class UserSheets:
             return _Entry(
                 token=token,
                 sheet_id=sheet_id,
-                writer=TemplateAnualWriter(spreadsheet, ano=ano),
+                writer=TemplateAnualWriter(
+                    spreadsheet, ano=ano, gravados=self._gravados_anual.setdefault(sheet_id, {})
+                ),
                 gastos=TemplateAnualRepository(spreadsheet),
                 layout=layout,
                 ano=ano,

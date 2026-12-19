@@ -1025,23 +1025,29 @@ class BotService:
         await self._lembrar(chat_id, "assistant", texto)
 
     async def _gravar(self, pendente: Any, sender: dict[str, Any], pending_id: str) -> None:
-        """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono)."""
+        """Grava o pendente: na planilha do usuário (T26) ou no writer único (modo dono).
+
+        Os writers são idempotentes por `pending_id`: ``False`` quer dizer que este mesmo
+        pendente já estava gravado (toque repetido), então o registro segue confirmado.
+        """
         if self.sheets is not None:
-            await self.sheets.append_pagamento(
+            gravou = await self.sheets.append_pagamento(
                 pendente.user_id,
                 pendente.expense,
                 self._user_name(sender),
                 self.clock(),
                 pending_id,
             )
-            return
-        await asyncio.to_thread(
-            self.writer.append_pagamento,
-            pendente.expense,
-            self._user_name(sender),
-            self.clock(),
-            pending_id,
-        )
+        else:
+            gravou = await asyncio.to_thread(
+                self.writer.append_pagamento,
+                pendente.expense,
+                self._user_name(sender),
+                self.clock(),
+                pending_id,
+            )
+        if gravou is False:
+            logger.info("Pendente %s já estava gravado na planilha; nada a gravar", pending_id)
 
     def _purgar_confirmados(self, agora: datetime) -> None:
         """Descarta os ids confirmados há mais de ``CONFIRMADOS_TTL``."""

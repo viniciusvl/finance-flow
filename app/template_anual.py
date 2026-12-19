@@ -65,6 +65,9 @@ FIXOS_LINHA_CABECALHO = 5
 FIXOS_PRIMEIRA_LINHA = 6
 FIXOS_ULTIMA_LINHA = 24
 
+# Quantos `id_gasto` o writer lembra (os mais antigos são descartados).
+_MAX_IDS_GRAVADOS = 1000
+
 LAYOUT_ANUAL = "anual"
 LAYOUT_FLAT = "flat"
 LAYOUT_DESCONHECIDO = "desconhecido"
@@ -240,13 +243,21 @@ class TemplateAnualWriter:
     """
 
     def __init__(
-        self, spreadsheet: Any, cartao: str = CARTAO_PADRAO, ano: int | None = None
+        self,
+        spreadsheet: Any,
+        cartao: str = CARTAO_PADRAO,
+        ano: int | None = None,
+        gravados: dict[str, set[date]] | None = None,
     ) -> None:
         self.spreadsheet = spreadsheet
         self.cartao = cartao
         self.ano = ano if ano is not None else ano_da_planilha(spreadsheet)
         # Um lock por instância: dois callbacks do mesmo chat não intercalam linhas.
         self._lock = threading.Lock()
+        # Parcelas (pela data) já gravadas de cada `id_gasto`. O modelo anual não tem coluna
+        # de ID: a idempotência é por pendente, como no modelo antigo. Quem recria o writer
+        # (ex.: `UserSheets` ao renovar o token) passa o mesmo dict para não esquecer.
+        self._gravados: dict[str, set[date]] = gravados if gravados is not None else {}
 
     def append_pagamento(
         self, pagamento: Any, usuario: str, registrado_em: datetime, id_gasto: str
@@ -265,23 +276,42 @@ class TemplateAnualWriter:
                 calcular_parcelas(pagamento.valor_compra, pagamento.quant_parcelas)
             )
         ]
-        return self.append_parcelas(pagamento, parcelas, pagamento.quant_parcelas)
+        return self.append_parcelas(
+            pagamento, parcelas, pagamento.quant_parcelas, id_gasto=id_gasto
+        )
 
     def append_parcelas(
         self,
         pagamento: Any,
         parcelas: list[tuple[date, Decimal]],
         total_parcelas: int,
+        id_gasto: str | None = None,
     ) -> bool:
-        """Grava as parcelas informadas (todas do ano desta planilha), sem duplicar."""
+        """Grava as parcelas informadas (todas do ano desta planilha), sem duplicar.
+
+        Com `id_gasto`, a idempotência é por pendente: repetir o mesmo id grava só as
+        parcelas que faltaram (falha no meio), e dois pendentes iguais gravam os dois.
+        Sem id, cada parcela é conferida na planilha (data, descrição, valor, categoria,
+        pagamento e parcelas). ``False`` quando não havia nada a gravar.
+        """
         categoria = CATEGORIA_LABEL[pagamento.categoria]
         metodo = _metodo_label(pagamento, self.cartao)
 
         with self._lock:
-            if self._ja_gravado(pagamento, categoria, metodo, parcelas[0][1], parcelas[0][0]):
+            feitas: set[date] | None = None
+            if id_gasto is not None:
+                feitas = self._parcelas_do_id(id_gasto)
+                faltando = [(d, v) for d, v in parcelas if d not in feitas]
+            else:
+                faltando = [
+                    (d, v)
+                    for d, v in parcelas
+                    if not self._ja_gravado(pagamento, categoria, metodo, v, d, total_parcelas)
+                ]
+            if not faltando:
                 return False
 
-            for data_parcela, valor in parcelas:
+            for data_parcela, valor in faltando:
                 worksheet = self._aba(data_parcela)
                 linha = self._proxima_linha_livre(worksheet)
                 if linha is None:
@@ -298,7 +328,18 @@ class TemplateAnualWriter:
                     categoria,
                     metodo,
                 )
+                if feitas is not None:
+                    feitas.add(data_parcela)
         return True
+
+    def _parcelas_do_id(self, id_gasto: str) -> set[date]:
+        """Datas das parcelas já gravadas do `id_gasto` (guarda só os ids mais recentes)."""
+        feitas = self._gravados.get(id_gasto)
+        if feitas is None:
+            while len(self._gravados) >= _MAX_IDS_GRAVADOS:
+                del self._gravados[next(iter(self._gravados))]
+            feitas = self._gravados[id_gasto] = set()
+        return feitas
 
     def _aba(self, data_parcela: date) -> Any:
         """Aba do mês da parcela (falha de acesso vira ``SheetsError``)."""
@@ -341,11 +382,12 @@ class TemplateAnualWriter:
         metodo: str,
         primeira_parcela: Decimal,
         data_primeira: date,
+        total_parcelas: int | None = None,
     ) -> bool:
-        """True quando a 1ª parcela já está na planilha.
+        """True quando a parcela (`data_primeira`, `primeira_parcela`) já está na planilha.
 
-        O modelo anual não tem coluna de ID; a checagem é pela combinação de data,
-        descrição, valor, categoria, pagamento e parcelas — suficiente para o duplo clique.
+        Usado só sem `id_gasto` (gravação das parcelas de outro ano): a checagem é pela
+        combinação de data, descrição, valor, categoria, pagamento e parcelas.
         """
         worksheet = self._aba(data_primeira)
         esperado = (
@@ -354,7 +396,7 @@ class TemplateAnualWriter:
             primeira_parcela,
             _normalize_key(categoria),
             _normalize_key(metodo),
-            pagamento.quant_parcelas,
+            total_parcelas if total_parcelas is not None else pagamento.quant_parcelas,
         )
         for linha in self._linhas(worksheet):
             try:
