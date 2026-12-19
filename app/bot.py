@@ -29,9 +29,11 @@ from app.messages import (
     MSG_CORRECAO_CANCELADA,
     MSG_CORRECAO_FALHOU,
     MSG_CORRECAO_NAO_ENTENDI,
+    MSG_CRIANDO_PLANILHA,
     MSG_CRIAR_PLANILHA_ANO,
     MSG_CRIAR_PLANILHA_FALHA,
     MSG_DESCONECTADO,
+    MSG_ERRO_INESPERADO,
     MSG_ESCOLHER_PLANILHA,
     MSG_EXPIRED,
     MSG_EXTRACTION_FAILED,
@@ -259,6 +261,21 @@ class BotService:
             await self._dispatch(update)
         except Exception:  # noqa: BLE001 - qualquer falha vira log; o bot nunca derruba
             logger.exception("Erro ao processar update")
+            await self._avisar_erro(update)
+
+    async def _avisar_erro(self, update: dict[str, Any]) -> None:
+        """Falha inesperada: a pessoa sempre recebe uma resposta (T41), nunca silêncio."""
+        callback = update.get("callback_query") or {}
+        message = update.get("message") or callback.get("message") or {}
+        chat_id = (message.get("chat") or {}).get("id")
+        if chat_id is None:
+            return
+        try:
+            if callback.get("id"):
+                await self.telegram.answer_callback_query(callback["id"], MSG_ERRO_INESPERADO)
+            await self.telegram.send_message(chat_id, MSG_ERRO_INESPERADO)
+        except Exception:  # noqa: BLE001 - se nem o aviso sair, fica só o log
+            logger.exception("Falha ao avisar o erro no Telegram")
 
     async def _dispatch(self, update: dict[str, Any]) -> None:
         """Roteia o update: callbacks ou mensagens (texto/voz) autorizadas."""
@@ -493,13 +510,15 @@ class BotService:
         if self.creator is None:
             await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
             return
+        if self.users is not None and self.users.get_sheet(user_id) is None:
+            await self.telegram.send_message(chat_id, MSG_CRIANDO_PLANILHA)
         try:
             sheet_id, criada = await self.creator.ensure_sheet(user_id)
         except ReconnectRequired:
             logger.exception("Usuário sem acesso ao Google ao criar a planilha")
             await self.telegram.send_message(chat_id, MSG_RECONECTAR)
             return
-        except SheetsError:
+        except Exception:  # noqa: BLE001 - toda falha vira resposta para a pessoa (T41)
             logger.exception("Falha ao criar a planilha")
             await self.telegram.send_message(chat_id, MSG_CRIAR_PLANILHA_FALHA)
             return

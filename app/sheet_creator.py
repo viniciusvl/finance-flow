@@ -7,7 +7,9 @@ Spec: specs/tasks/T24-criar-planilha.md
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -15,18 +17,27 @@ from app.domain import Category, Currency
 from app.google_credentials import ReconnectRequired
 from app.payment import MetodoPagamento
 from app.sheet_schema import SheetSchema
+from app.sheet_template import (
+    TemplateSource,
+    corpo_multipart,
+    intervalos_para_limpar,
+    titulo_planilha,
+)
 from app.sheets import SheetsError
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
 
 SHEETS_API = "https://sheets.googleapis.com/v4/spreadsheets"
+DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id"
 TITULO_PADRAO = "Controle de gastos"
 
 # Duas tentativas no total: a original e uma extra após falha temporária.
 _MAX_TENTATIVAS = 2
 _RETRY_DELAY = 1
 _HTTP_TIMEOUT = 15.0
+# Upload + conversão do modelo (~3 MB, 19 abas) leva mais que uma chamada comum.
+_UPLOAD_TIMEOUT = 120.0
 
 # Valores das listas suspensas por campo do schema (ordem da enumeração).
 ENUM_VALORES: dict[str, list[str]] = {
@@ -148,6 +159,8 @@ class SheetCreator:
         http: httpx.AsyncClient | None = None,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
         titulo: str = TITULO_PADRAO,
+        template: TemplateSource | None = None,
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self.credentials = credentials
         self.repo = repo
@@ -156,6 +169,8 @@ class SheetCreator:
         self.http = http
         self.sleep = sleep
         self.titulo = titulo
+        self.template = template
+        self.now = now or (lambda: datetime.now(ZoneInfo(timezone)))
         # Um lock por usuário: chamadas simultâneas criam uma planilha só.
         self._locks: dict[int, asyncio.Lock] = {}
 
@@ -185,7 +200,13 @@ class SheetCreator:
             return await self._criar(t_id)
 
     async def _criar(self, t_id: int) -> str:
-        """Cria e formata a planilha no Drive do usuário, devolvendo o novo `sheet_id`."""
+        """Cria a planilha no Drive do usuário, devolvendo o novo `sheet_id`.
+
+        Com modelo configurado (T41), a planilha é uma cópia do modelo; sem modelo, segue o
+        layout simples do `config/planilha.yaml`.
+        """
+        if self.template is not None:
+            return await self._criar_do_modelo(t_id)
         token = await self.credentials.access_token(t_id)
         criada = await self._post_json(
             SHEETS_API,
@@ -200,6 +221,32 @@ class SheetCreator:
             {"requests": build_format_requests(self.schema, gid)},
             token,
         )
+        return spreadsheet_id
+
+    async def _criar_do_modelo(self, t_id: int) -> str:
+        """Envia o modelo (`.xlsx`) ao Drive da pessoa como Google Sheets e limpa as entradas."""
+        assert self.template is not None
+        token = await self.credentials.access_token(t_id)
+        conteudo = await self.template.xlsx()
+        corpo, content_type = corpo_multipart(titulo_planilha(self.now().year), conteudo)
+        criada = await self._post(
+            DRIVE_UPLOAD,
+            token,
+            content=corpo,
+            content_type=content_type,
+            timeout=_UPLOAD_TIMEOUT,
+        )
+        spreadsheet_id = criada.get("id") if isinstance(criada, dict) else None
+        if not isinstance(spreadsheet_id, str) or not spreadsheet_id:
+            raise SheetsError("resposta do Google sem a planilha criada")
+        # Grava logo: uma falha na limpeza não deve gerar planilha duplicada.
+        self.repo.set_sheet(t_id, spreadsheet_id)
+        await self._post_json(
+            f"{SHEETS_API}/{spreadsheet_id}/values:batchClear",
+            {"ranges": intervalos_para_limpar()},
+            token,
+        )
+        logger.info("Planilha criada a partir do modelo para o usuário %s", t_id)
         return spreadsheet_id
 
     def _lock_for(self, t_id: int) -> asyncio.Lock:
@@ -226,15 +273,29 @@ class SheetCreator:
             raise SheetsError("resposta do Google com aba inválida") from None
 
     async def _post_json(self, url: str, payload: dict, token: str) -> Any:
+        """POST de JSON autenticado (ver `_post`)."""
+        return await self._post(url, token, json_body=payload)
+
+    async def _post(
+        self,
+        url: str,
+        token: str,
+        json_body: dict | None = None,
+        content: bytes | None = None,
+        content_type: str | None = None,
+        timeout: float = _HTTP_TIMEOUT,
+    ) -> Any:
         """POST autenticado com uma retentativa em 429/5xx/erro de rede.
 
         401 pede reconexão; demais status viram `SheetsError`. Mensagens e logs
         nunca incluem o access token.
         """
         headers = {"Authorization": f"Bearer {token}"}
+        if content_type is not None:
+            headers["Content-Type"] = content_type
         for tentativa in range(1, _MAX_TENTATIVAS + 1):
             try:
-                response = await self._request(url, payload, headers)
+                response = await self._request(url, headers, json_body, content, timeout)
             except httpx.TransportError:
                 logger.debug("Falha de rede no Google Sheets (tentativa %s)", tentativa)
                 if tentativa < _MAX_TENTATIVAS:
@@ -257,11 +318,23 @@ class SheetCreator:
             return self._json(response)
         raise SheetsError("Google Sheets indisponível")  # pragma: no cover
 
-    async def _request(self, url: str, payload: dict, headers: dict[str, str]) -> httpx.Response:
+    async def _request(
+        self,
+        url: str,
+        headers: dict[str, str],
+        json_body: dict | None,
+        content: bytes | None,
+        timeout: float,
+    ) -> httpx.Response:
+        kwargs: dict[str, Any] = {"headers": headers}
+        if content is not None:
+            kwargs["content"] = content
+        else:
+            kwargs["json"] = json_body
         if self.http is not None:
-            return await self.http.post(url, json=payload, headers=headers)
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-            return await client.post(url, json=payload, headers=headers)
+            return await self.http.post(url, timeout=timeout, **kwargs)
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            return await client.post(url, **kwargs)
 
     @staticmethod
     def _json(response: httpx.Response) -> Any:

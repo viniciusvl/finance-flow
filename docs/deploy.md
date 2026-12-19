@@ -544,4 +544,8 @@ novo do `Settings` não estiver no `deploy.yml`, e a task que cria a configuraç
 - O deploy falha se o `TELEGRAM_BOT_TOKEN` não existir ou se algum valor tiver quebra de
   linha; o log lista os nomes (nunca os valores) das variáveis gravadas.
 - **Não edite o `.env` direto no servidor:** o próximo deploy sobrescreve.
+- **`SHEET_TEMPLATE_ID`:** ID da planilha modelo, aquele trecho da URL
+  `docs.google.com/spreadsheets/d/<ID>/edit`. O modelo precisa estar com o link público, porque o
+  app baixa o arquivo como `.xlsx` sem login. Cada "criar planilha" faz uma cópia dele com as
+  áreas de preenchimento limpas. Sem o secret, o app cria a planilha simples antiga.
 

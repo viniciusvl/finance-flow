@@ -2,6 +2,16 @@
 
 ## Não lançado (develop)
 
+## 0.4.0 — 2026-12-19
+
+- **Planilha criada a partir do modelo** (T41): "criar planilha" gera uma cópia fiel da
+  planilha modelo (`SHEET_TEMPLATE_ID`), com as áreas de preenchimento limpas. O nome segue o
+  padrão "ANO - Controle de gastos".
+- **Feedback sempre** (T41): aviso de "criando…", sucesso ou erro. Qualquer falha inesperada
+  responde a pessoa em vez de ficar em silêncio.
+- **Correção do deploy**: a extração não mexe mais em `data/` (o banco tinha ficado somente
+  leitura no servidor).
+
 ## 0.3.1 — 2026-12-19
 
 - **`.env` de produção nos GitHub Secrets**: o deploy gera o `.env` do servidor a partir dos

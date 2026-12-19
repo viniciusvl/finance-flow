@@ -26,14 +26,15 @@ from app.google_oauth import (
 from app.messages import (
     MSG_CONEXAO_CANCELADA,
     MSG_CONTA_RECONECTADA,
+    MSG_CRIANDO_PLANILHA,
     MSG_PLANILHA_CONECTADA,
     MSG_PLANILHA_CRIADA,
+    MSG_PLANILHA_FALHA_CRIAR,
 )
 from app.oauth_state import OAuthStateStore
 from app.setup_session import SetupSessionStore
 from app.sheet_creator import sheet_url
 from app.sheet_picker import SheetInvalida, extrair_sheet_id
-from app.sheets import SheetsError
 from app.users import UserRepository
 
 logger = logging.getLogger(__name__)
@@ -379,6 +380,8 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
         if info is None:
             return _link_expirado()
 
+        if deps.users.get_sheet(info.t_id) is None:
+            await _avisar(info.t_id, MSG_CRIANDO_PLANILHA)
         try:
             sheet_id, _criada = await deps.creator.ensure_sheet(info.t_id)
         except ReconnectRequired:
@@ -389,8 +392,9 @@ def build_login_router(deps: LoginDeps) -> APIRouter:
                 "de novo e depois abra o link que eu enviar.</p>",
                 400,
             )
-        except (SheetsError, OAuthTemporaryError):
-            logger.warning("Falha temporária ao criar a planilha")
+        except Exception:  # noqa: BLE001 - toda falha avisa a pessoa e oferece nova tentativa
+            logger.exception("Falha ao criar a planilha")
+            await _avisar(info.t_id, MSG_PLANILHA_FALHA_CRIAR)
             novo = deps.sessions.create(info.t_id)
             return _page(
                 "Tente de novo",

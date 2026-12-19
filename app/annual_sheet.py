@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any, Protocol
 
 from app.sheet_creator import sheet_url
+from app.sheet_template import titulo_planilha
 from app.template_anual import (
     ABAS,
     FIXOS_PRIMEIRA_LINHA,
@@ -43,10 +44,12 @@ class UsersGateway(Protocol):
 
 
 def titulo_com_ano(titulo: str, ano: int) -> str:
-    """Título do arquivo com o ano novo ("… 2026" → "… 2027")."""
-    if _ANO_RE.search(titulo or ""):
-        return _ANO_RE.sub(str(ano), titulo)  # todos os anos do título viram o novo
-    return f"Minhas finanças {ano}"
+    """Nome do arquivo do ano: sempre "ANO - Controle de gastos" (padrão do dono, T41).
+
+    `titulo` (nome da planilha atual) é mantido na assinatura por compatibilidade.
+    """
+    del titulo
+    return titulo_planilha(ano)
 
 
 class AnnualSheetCloner:

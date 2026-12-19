@@ -45,6 +45,8 @@ class Settings(BaseSettings):
     # Google Picker (conectar planilha existente): API key pública do projeto no Google Cloud
     # e, opcionalmente, o número do projeto (AppId do Picker).
     google_api_key: str = ""
+    # Planilha modelo copiada ao criar a planilha de cada pessoa (T41); vazio = layout simples.
+    sheet_template_id: str = ""
     google_project_number: str = ""
     # Chaves Fernet separadas por vírgula (a primeira cifra, todas decifram).
     # Vazio = modo multiusuário desligado.
