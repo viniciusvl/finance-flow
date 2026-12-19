@@ -190,3 +190,13 @@ MSG_CRIAR_PLANILHA_ANO = (
 )
 MSG_PLANILHA_ANO_JA_EXISTE = "📄 A planilha de {ano} já existe:\n{url}"
 MSG_CALLBACK_CRIANDO = "Criando a planilha de {ano}…"
+
+# --- Feedback sempre (T41) ---
+MSG_CRIANDO_PLANILHA = (
+    "⏳ Criando a sua planilha no seu Google Drive a partir do modelo. "
+    "Isso leva alguns segundos; eu aviso aqui quando terminar."
+)
+MSG_ERRO_INESPERADO = (
+    "⚠️ Algo deu errado do meu lado e não consegui concluir o que você pediu. "
+    "Já registrei o erro. Tente de novo em instantes."
+)

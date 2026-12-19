@@ -60,8 +60,9 @@ def test_dividir_parcelas_por_ano():
 
 
 def test_titulo_com_ano_troca_o_ano():
-    assert titulo_com_ano("2026 - Minhas finanças 2026", 2027) == ("2027 - Minhas finanças 2027")
-    assert titulo_com_ano("Minhas finanças", 2027) == "Minhas finanças 2027"
+    # T41: o nome segue sempre o padrão do dono, "ANO - Controle de gastos".
+    assert titulo_com_ano("2026 - Controle de gastos", 2027) == "2027 - Controle de gastos"
+    assert titulo_com_ano("Minhas finanças", 2027) == "2027 - Controle de gastos"
 
 
 class FakeWorksheet:
@@ -197,9 +198,9 @@ async def test_cloner_copia_limpa_e_registra_o_ano():
 
     sheet_id, url = await cloner.criar_para_ano(1, 2027)
 
-    assert drive.copias == [("sheet-2026", "2027 - Minhas finanças 2027")]
+    assert drive.copias == [("sheet-2026", "2027 - Controle de gastos")]
     assert users.por_ano == {2027: sheet_id}
-    assert sheet_id == "id-2027 - Minhas finanças 2027"
+    assert sheet_id == "id-2027 - Controle de gastos"
     assert "docs.google.com/spreadsheets" in url
     nova = planilhas[sheet_id]
     assert nova.abas["Jan"].grid[30] == [""] * 7
