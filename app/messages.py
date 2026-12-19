@@ -12,7 +12,13 @@ MSG_HELP = (
     "Comandos: /conectar_google para ligar a sua conta Google, /criar_planilha "
     "para criar a planilha, /usar_planilha ou /trocar_planilha para escolher uma que você já "
     "tem, /planilha para ver o link dela, /desconectar para desligar a sua conta e /novo para "
-    "começar uma conversa nova."
+    "começar uma conversa nova.\n\n"
+    "Este bot tem dois sistemas: 💰 <b>Finanças</b> (/financas) e 📅 <b>Calendário</b> "
+    "(/calendario). Use esses comandos para trocar entre eles."
+)
+MSG_CALENDARIO_INDISPONIVEL = (
+    "📅 O Calendário está indisponível agora. Tente de novo em instantes ou volte para as "
+    "finanças com /financas."
 )
 MSG_UNAUTHORIZED = "⛔ Acesso não autorizado. Seu ID do Telegram: <code>{user_id}</code>"
 MSG_NOT_EXPENSE = "🤔 {reason}\n\nTente algo como: <i>gastei 35 reais no almoço</i>"

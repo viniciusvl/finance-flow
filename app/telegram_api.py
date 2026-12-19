@@ -58,8 +58,12 @@ class TelegramClient:
         token: str,
         http: httpx.AsyncClient | None = None,
         base_url: str = TELEGRAM_BASE_URL,
+        prefixo: str = "",
     ) -> None:
         self.token = token
+        # Prefixo de toda mensagem (ex.: "💰 <b>Finanças</b>\n"): o bot hospeda mais de um
+        # sistema e a pessoa precisa saber de qual deles veio cada mensagem.
+        self.prefixo = prefixo
         self.base_url = base_url.rstrip("/")
         self._http = http
         self._owns_http = http is None
@@ -94,7 +98,11 @@ class TelegramClient:
         self, chat_id: int, text: str, reply_markup: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Envia uma mensagem HTML; inclui ``reply_markup`` só se informado."""
-        payload: dict[str, Any] = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": self.prefixo + text,
+            "parse_mode": "HTML",
+        }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
         return await self._call("sendMessage", payload)
@@ -110,7 +118,7 @@ class TelegramClient:
         payload: dict[str, Any] = {
             "chat_id": chat_id,
             "message_id": message_id,
-            "text": text,
+            "text": self.prefixo + text,
             "parse_mode": "HTML",
         }
         if reply_markup is not None:

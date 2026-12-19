@@ -2,6 +2,10 @@
 
 ## Não lançado (develop)
 
+- **Dois sistemas no mesmo bot**: `/calendario` (ou `/agendamentos`, `/bot_calendario`) troca
+  para o Calendário (projeto calendar-flow) e `/financas` volta para as finanças. O modo de cada
+  pessoa fica salvo; no Calendário as mensagens são repassadas ao calendar-flow. Toda mensagem
+  das finanças agora começa com "💰 Finanças".
 - **Entradas e investimentos**: além dos gastos, o bot registra o dinheiro que entrou ("recebi
   5.000 de salário", na área "Fontes de renda" do mês) e o que foi guardado ou investido
   ("investi 500 no Tesouro", na área "Quanto vou guardar/investir?"). Se o local já existe no

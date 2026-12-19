@@ -117,7 +117,7 @@ def _build_service_dono(settings: Settings) -> UpdateHandler:
     from app.telegram_api import TelegramClient
 
     schema = SheetSchema.load(settings.sheet_schema_path)
-    telegram = TelegramClient(settings.telegram_bot_token)
+    telegram = TelegramClient(settings.telegram_bot_token, prefixo=settings.mensagem_prefixo)
     transcriber, router, extractor = _build_llm_parts(settings, schema)
     writer = PagamentoSheetWriter.from_service_account(
         settings.google_service_account_file, settings.google_sheet_id, schema
@@ -158,7 +158,7 @@ def _build_service_multiusuario(settings: Settings, partes: _Multiusuario) -> Up
     from app.sheet_recovery import SheetRecovery
     from app.telegram_api import TelegramClient
 
-    telegram = TelegramClient(settings.telegram_bot_token)
+    telegram = TelegramClient(settings.telegram_bot_token, prefixo=settings.mensagem_prefixo)
     transcriber, router, extractor = _build_llm_parts(settings, partes.schema)
     # Os registros da leitura vêm sempre por parâmetro (`UserSheets.registros`).
     read_agent = ReadAgent(
@@ -354,12 +354,16 @@ def create_app(
     multiusuario = _build_multiusuario(settings) if settings.multiusuario_ativo else None
     login_telegram: TelegramClient | None = None
     if multiusuario is not None and login_deps is None:
-        login_telegram = TelegramClient(settings.telegram_bot_token)
+        login_telegram = TelegramClient(
+            settings.telegram_bot_token, prefixo=settings.mensagem_prefixo
+        )
         login_deps = _build_login_deps(multiusuario, login_telegram, settings.base_path, settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         handler = service if service is not None else build_service(settings, multiusuario)
+        if service is None:
+            handler = _com_hub(handler, settings)
         app.state.service = handler
         await _registrar_comandos(handler, settings.multiusuario_ativo)
         lembrete = _iniciar_lembrete(settings, multiusuario, handler)
@@ -438,6 +442,21 @@ def _iniciar_lembrete(
         permitidos=settings.allowed_user_ids,
     )
     return asyncio.create_task(lembrete.rodar(), name="lembrete-dia-1")
+
+
+def _com_hub(handler: Any, settings: Settings) -> Any:
+    """Envolve Finanças no hub que encaminha o modo Calendário ao calendar-flow."""
+    from app.hub import HubRouter, ModoStore
+
+    modos = ModoStore(settings.db_path)
+    modos.init()
+    return HubRouter(
+        handler,
+        modos,
+        settings.calendar_hub_url,
+        settings.hub_shared_secret,
+        permitidos=settings.allowed_user_ids,
+    )
 
 
 async def _registrar_comandos(handler: Any, multiusuario: bool) -> None:
